@@ -35,9 +35,9 @@ async def test_linha_lite(
         "sensor.vivo_easy_internet_restante": "30.0",
         "sensor.vivo_easy_internet_total": "45.0",
         "sensor.vivo_easy_internet_usada": "15.0",
-        "sensor.vivo_easy_internet_usada_em": "33.3",
+        "sensor.vivo_easy_percentual_de_internet_usada": "33.3",
         "sensor.vivo_easy_internet_por_dia_ate_a_renovacao": "0.97",
-        "sensor.vivo_easy_internet_usada_hoje": "2.0",
+        "sensor.vivo_easy_internet_usada_no_ultimo_dia": "2.0",
         "sensor.vivo_easy_internet_usada_no_mes": "3.0",
         "sensor.vivo_easy_voz_e_sms": "Incluso",
         "sensor.vivo_easy_whatsapp": "Incluso",
@@ -45,14 +45,14 @@ async def test_linha_lite(
         "sensor.vivo_easy_preco_do_plano": "50.0",
         "sensor.vivo_easy_renovacao_dos_beneficios": "2027-01-27",
         "sensor.vivo_easy_dias_para_a_renovacao": "31",
-        "sensor.vivo_easy_assinatura_valida_ate": "2027-12-27",
+        "sensor.vivo_easy_assinatura_valida_ate": "2027-12-26",
         "sensor.vivo_easy_gasto_no_mes": "50.0",
         "sensor.vivo_easy_carteira": "7.5",
         "sensor.vivo_easy_credito_pre_pago": "5.0",
         "sensor.vivo_easy_cupons": "1",
         "sensor.vivo_easy_pacote_extra_mais_barato": "10.0",
         "sensor.vivo_easy_avisos": "1",
-        "sensor.vivo_easy_notificacoes": "1",
+        "sensor.vivo_easy_notificacoes": "2",
         "sensor.vivo_easy_indique_e_ganhe": "FULANO123",
         "sensor.vivo_easy_titular": "FULANO DE TAL",
         "binary_sensor.vivo_easy_linha_ativa": "on",
@@ -66,7 +66,12 @@ async def test_linha_lite(
     plano = hass.states.get("sensor.vivo_easy_plano").attributes
     assert plano["pagamento"] == "cartão de crédito"
     assert plano["renovacao"] == "Renova em 27/01"
+    extrato = hass.states.get("sensor.vivo_easy_internet_usada_no_ultimo_dia")
+    assert extrato.attributes["dia"] == "2026-12-26"
+    restante = hass.states.get("sensor.vivo_easy_internet_restante")
+    assert restante.attributes["saldos"][0]["validade"] == "Válidos até 27/01/2027"
     pacotes = hass.states.get("sensor.vivo_easy_pacote_extra_mais_barato")
+    assert pacotes.attributes["pacotes"][0]["unidade"] == "GB"
     assert [p["preco"] for p in pacotes.attributes["pacotes"]] == [10.0, 25.0]
 
     eventos = await hass.services.async_call(
@@ -99,6 +104,7 @@ async def test_linha_easy_classica(
     dados["clients"]["plan"]["npv"] = dados["clients"]["isSdk"] = False
     painel = dados["clients/dashboard"] = dados.pop("clients/dashboard/v2")
     painel["consumption"] = {
+        "LIMITED_INTERNET": {"remainingVolume": 1.5, "unit": "GB"},
         "UNLIMITED_INTERNET": {"remainingVolume": 2048, "unit": "MB"},
         "TIKTOK": {"title": "TikTok", "daily": 12, "unit": "DAY"},
         "NATIONAL_VOICE": {"daily": 0},
@@ -121,6 +127,8 @@ async def test_linha_easy_classica(
     def estado(nome: str) -> str:
         return hass.states.get(f"sensor.vivo_easy_{nome}").state
 
+    assert estado("internet_restante") == "3.5"
+    assert estado("gigas_que_expiram") == "1.5"
     assert estado("gigas_que_nao_expiram") == "2.0"
     assert estado("tiktok") == "12"
     assert estado("voz_e_sms") == "0"
@@ -238,6 +246,7 @@ async def test_diagnostico_sem_dados_pessoais(
         "FULANO123",
         "SEGREDO10",
         "4321",
+        "20261234567890",
         entry.data["password_hash"],
         entry.data["device_id"],
     ):
@@ -245,7 +254,7 @@ async def test_diagnostico_sem_dados_pessoais(
     assert "fulano" not in texto.lower()
     assert "99999-9999" not in texto
     painel = diag["data"]["painel"]
-    assert painel["consumption"]["INTERNET"]["totalVolume"] == 45.0
+    assert painel["consumption"]["LIMITED_INTERNET"]["remainingVolume"] == 30.0
     assert diag["data"]["assinatura"]["plan"]["title"] == "Lite 45 GB"
 
 

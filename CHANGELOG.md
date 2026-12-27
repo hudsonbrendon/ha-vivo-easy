@@ -6,8 +6,9 @@ Refeita sobre o app 4.3.12, com suporte ao **Vivo Easy Lite**.
 
 - **O login agora segue o app.** O número vai no campo `msisdn`, o `authorization` é
   `Bearer base64(uid:token)` e a chave é a da 4.3.12. O gateway já recusa a chave antiga.
-- Novos sensores: internet total, usada, usada em %, por dia até a renovação, usada hoje e no
-  mês; preço do plano, dias para a renovação, pacote extra mais barato, avisos, limite de compras.
+- Conferida com uma conta Lite real em 27/12/2026.
+- Novos sensores: internet total, usada e percentual, por dia até a renovação, usada no último
+  dia do extrato e no mês; preço do plano, dias para a renovação, pacote extra mais barato, avisos, limite de compras.
 - Novos binários: problema na renovação, aguardando renovação, cancelamento agendado.
 - Calendário de vencimentos.
 - Reautenticação e troca de senha pela interface. Só o hash da senha fica guardado.

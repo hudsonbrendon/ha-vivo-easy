@@ -72,6 +72,9 @@
       }
     },
     "sensor": {
+      "internet_restante": {
+        "name": "Internet restante"
+      },
       "internet_total": {
         "name": "Internet total"
       },
@@ -79,13 +82,13 @@
         "name": "Internet usada"
       },
       "internet_usada_percentual": {
-        "name": "Internet usada em %"
+        "name": "Percentual de internet usada"
       },
       "internet_por_dia": {
         "name": "Internet por dia até a renovação"
       },
-      "internet_usada_hoje": {
-        "name": "Internet usada hoje"
+      "internet_ultimo_dia": {
+        "name": "Internet usada no último dia"
       },
       "internet_usada_no_mes": {
         "name": "Internet usada no mês"
@@ -137,12 +140,6 @@
       },
       "titular": {
         "name": "Titular"
-      },
-      "consumo_internet": {
-        "name": "Internet restante"
-      },
-      "consumo_gigas": {
-        "name": "Gigas restantes"
       },
       "consumo_limited_internet": {
         "name": "Gigas que expiram"

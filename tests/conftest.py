@@ -1,7 +1,7 @@
 """Gateway do Vivo Easy simulado na camada HTTP.
 
-`fixtures/lite.json` foi montada com os nomes de campo dos DTOs do app 4.3.12; não é
-captura de uma conta real.
+`fixtures/lite.json` tem a estrutura e os formatos de uma conta Lite real (27/12/2026),
+com valores inventados. O que essa conta não tinha (bônus, cupom, apps) vem dos DTOs.
 """
 
 from __future__ import annotations
@@ -32,6 +32,15 @@ from custom_components.vivo_easy.const import (
 MSISDN = "31999999999"
 PASSWORD = "abc123"
 AGORA = "2026-12-27 15:00:00-03:00"
+APARELHO = (
+    "brand",
+    "fingerPrint",
+    "manufacturer",
+    "model",
+    "userAgent",
+    "uuid",
+    "wifiMacAddress",
+)
 
 
 class Gateway:
@@ -83,6 +92,10 @@ class Gateway:
             status, corpo = self.login
             if status >= 400:
                 return resposta(status, corpo)
+            if not {f"x-device-{h}" for h in APARELHO} <= headers.keys():
+                return resposta(
+                    401, None
+                )  # como o servidor real: senha certa, 401 seco
         elif caminho in self.erros:
             return resposta(*self.erros[caminho])
         elif caminho != f"clients/{MSISDN}/status/v2" and (

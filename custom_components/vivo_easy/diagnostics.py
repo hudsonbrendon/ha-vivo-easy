@@ -33,6 +33,8 @@ TO_REDACT = {
     "linkedNumber",
     "msisdn",
     "nickname",
+    "offboardingActionUrl",
+    "parameters",
     "password_hash",
     "paymentId",
     "retargetId",
@@ -46,6 +48,7 @@ def _padrao_pessoal(perfil: dict[str, Any], msisdn: str) -> re.Pattern[str]:
     """Nome, número, CPF e e-mail como aparecem no meio de mensagens prontas."""
     numeros = [msisdn, "".join(c for c in str(perfil.get("cpf") or "") if c.isdigit())]
     partes = [r"\D{0,2}".join(n) for n in numeros if n]
+    partes.append(r"(?<=Protocolo: )\d+")
     if email := perfil.get("email"):
         partes.append(re.escape(str(email)))
     nomes = f"{perfil.get('name') or ''} {perfil.get('nickname') or ''}".split()

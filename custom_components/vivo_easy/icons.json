@@ -17,6 +17,9 @@
       }
     },
     "sensor": {
+      "internet_restante": {
+        "default": "mdi:web"
+      },
       "internet_total": {
         "default": "mdi:database"
       },
@@ -29,7 +32,7 @@
       "internet_por_dia": {
         "default": "mdi:calendar-today"
       },
-      "internet_usada_hoje": {
+      "internet_ultimo_dia": {
         "default": "mdi:calendar-clock"
       },
       "internet_usada_no_mes": {
@@ -82,12 +85,6 @@
       },
       "titular": {
         "default": "mdi:account"
-      },
-      "consumo_internet": {
-        "default": "mdi:web"
-      },
-      "consumo_gigas": {
-        "default": "mdi:web"
       },
       "consumo_limited_internet": {
         "default": "mdi:web-clock"

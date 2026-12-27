@@ -157,7 +157,11 @@ class VivoEasyApiClient:
                     "x-device-brand": "Home Assistant",
                     "x-device-manufacturer": "Home Assistant",
                     "x-device-model": "Home Assistant",
+                    "x-device-fingerPrint": "Home Assistant",
+                    "x-device-userAgent": "Home Assistant",
                     "x-device-uuid": self._device_id,
+                    # Constante do app, que não lê o MAC de verdade.
+                    "x-device-wifiMacAddress": "02:00:00:00:00:00",
                 },
             )
         except VivoEasyApiError as err:

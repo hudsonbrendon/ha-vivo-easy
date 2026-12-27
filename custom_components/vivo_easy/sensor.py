@@ -144,7 +144,26 @@ def _titular(d: Dados) -> dict[str, Any]:
     }
 
 
+def _saldos(produto: dict[str, Any]) -> list[dict[str, Any]]:
+    return [
+        {
+            "volume": s.get("value"),
+            "unidade": s.get("type"),
+            "validade": s.get("expirationDescription"),
+        }
+        for s in produto.get("balances") or []
+    ]
+
+
 SENSORES: tuple[VivoEasySensorDescription, ...] = (
+    _gb(
+        "internet_restante",
+        dados.internet_restante,
+        atributos=lambda d: {
+            "ilimitado": any(p.get("unlimited") for p in dados.internet(d)),
+            "saldos": [s for p in dados.internet(d) for s in _saldos(p)],
+        },
+    ),
     _gb(
         "internet_total",
         dados.internet_total,
@@ -164,22 +183,17 @@ SENSORES: tuple[VivoEasySensorDescription, ...] = (
     ),
     _gb("internet_por_dia", lambda d: dados.internet_por_dia(d, _hoje())),
     _gb(
-        "internet_usada_hoje",
-        lambda d: dados.extrato_do_dia(d, _hoje()),
-        state_class=SensorStateClass.TOTAL_INCREASING,
+        "internet_ultimo_dia",
+        lambda d: next(reversed(dados.extrato_por_dia(d).values()), None),
+        atributos=lambda d: {
+            "dia": next(reversed(dados.extrato_por_dia(d)), None),
+        },
     ),
     _gb(
         "internet_usada_no_mes",
         dados.extrato_do_mes,
         state_class=SensorStateClass.TOTAL_INCREASING,
-        atributos=lambda d: {
-            "por_dia": {
-                dia: round((uso.get("totalDayDataBytes") or 0) / dados.GB, 3)
-                for dia, uso in (
-                    (d["extrato"] or {}).get("consumptionDays") or {}
-                ).items()
-            }
-        },
+        atributos=lambda d: {"por_dia": dados.extrato_por_dia(d)},
     ),
     VivoEasySensorDescription(
         key="plano",
@@ -262,7 +276,9 @@ SENSORES: tuple[VivoEasySensorDescription, ...] = (
                 {
                     # Pacote de diárias vem com volume 0 e a quantidade em "daily".
                     "volume": o.get("volume") or o.get("daily"),
-                    "unidade": o.get("unit"),
+                    # O catálogo do Lite não manda a unidade.
+                    "unidade": o.get("unit")
+                    or ("GB" if o.get("volume") else "diárias"),
                     "preco": o["price"],
                     "preco_antigo": o.get("oldPrice"),
                 }
@@ -341,16 +357,15 @@ SENSORES: tuple[VivoEasySensorDescription, ...] = (
     VivoEasySensorDescription(
         key="titular",
         entity_category=EntityCategory.DIAGNOSTIC,
-        valor=lambda d: d["perfil"].get("name"),
+        # O Lite manda só o apelido.
+        valor=lambda d: d["perfil"].get("name") or d["perfil"].get("nickname"),
         atributos=_titular,
     ),
 )
 
 # Produtos que têm nome traduzido; os demais usam o título que a Vivo manda.
 PRODUTOS_TRADUZIDOS = {
-    "GIGAS",
     "INTERNATIONAL_BUNDLE",
-    "INTERNET",
     "LIMITED_INTERNET",
     "NATIONAL_VOICE",
     "NONVIVOCALLS",
@@ -392,14 +407,7 @@ def _produto(
             "descricao": ler("description")(d),
             "ilimitado": ler("unlimited")(d),
             "diarias": ler("daily")(d),
-            "saldos": [
-                {
-                    "volume": s.get("value"),
-                    "unidade": s.get("type"),
-                    "validade": s.get("expirationDescription"),
-                }
-                for s in ler("balances")(d) or []
-            ],
+            "saldos": _saldos(dados.consumo(d).get(chave) or {}),
         },
     }
     if chave in PRODUTOS_EM_REAIS:
@@ -444,7 +452,9 @@ async def async_setup_entry(
         produtos = (
             _produto(chave, consumo, lite)
             for chave, consumo in dados.consumo(data).items()
+            # A internet inteira já está em "internet_restante"; aqui só as partes.
             if consumo
+            and (chave not in dados.PRODUTOS_INTERNET or len(dados.internet(data)) > 1)
         )
         novos = [
             d for d in (*SENSORES, *produtos) if d.key not in criados and d.existe(data)

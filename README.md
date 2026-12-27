@@ -64,9 +64,9 @@ Os dados são atualizados a cada 30 minutos.
 | Entidade | O que mostra |
 |---|---|
 | `sensor.vivo_easy_internet_restante` | GB que sobram; validade de cada saldo nos atributos |
-| `sensor.vivo_easy_internet_total`, `_usada`, `_usada_em` | franquia, GB usados e percentual (só se a Vivo informar a franquia) |
+| `sensor.vivo_easy_internet_total`, `_internet_usada`, `_percentual_de_internet_usada` | franquia, GB usados e percentual |
 | `sensor.vivo_easy_internet_por_dia_ate_a_renovacao` | GB por dia que dá para gastar até a renovação |
-| `sensor.vivo_easy_internet_usada_hoje`, `_usada_no_mes` | extrato de uso; o mês é o do calendário |
+| `sensor.vivo_easy_internet_usada_no_ultimo_dia`, `_internet_usada_no_mes` | extrato de uso. Vai só até o dia anterior (data no atributo `dia`); o mês é o do calendário, não o do plano |
 | `sensor.vivo_easy_voz_e_sms` e apps | "Incluso": o app não informa minutos nem SMS restantes |
 | `sensor.vivo_easy_plano`, `_preco_do_plano` | plano atual, com bônus, apps inclusos e pagamento |
 | `sensor.vivo_easy_renovacao_dos_beneficios`, `_dias_para_a_renovacao` | quando a franquia volta |
@@ -153,8 +153,8 @@ uv run --python 3.14 --with-requirements requirements_test.txt pytest
 uv run --python 3.14 --with-requirements requirements_test.txt ruff check custom_components tests
 ```
 
-A resposta usada nos testes (`tests/fixtures/lite.json`) foi montada com os nomes de campo do
-app; não é captura de uma conta. Detalhes da API em [REVERSE_ENGINEERING.md](REVERSE_ENGINEERING.md).
+A resposta usada nos testes (`tests/fixtures/lite.json`) tem os formatos de uma conta Lite real,
+com valores inventados. Detalhes da API em [REVERSE_ENGINEERING.md](REVERSE_ENGINEERING.md).
 
 ## Licença
 

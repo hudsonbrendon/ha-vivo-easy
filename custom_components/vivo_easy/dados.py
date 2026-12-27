@@ -7,20 +7,22 @@ import re
 from typing import Any
 
 GB = 1024**3
-# O total/usado da internet sai do primeiro destes que a linha tiver.
-PRODUTOS_INTERNET = ("INTERNET", "GIGAS", "LIMITED_INTERNET", "UNLIMITED_INTERNET")
+# Saldo único, e os dois em que ele pode vir dividido (o Lite usa só o LIMITED).
+INTERNET_JUNTA = ("INTERNET", "GIGAS")
+PRODUTOS_INTERNET = (*INTERNET_JUNTA, "LIMITED_INTERNET", "UNLIMITED_INTERNET")
 
 
 def data_br(valor: Any) -> date | None:
-    """Data em ISO (com ou sem hora) ou dd/mm/aaaa; None se não reconhecer.
+    """Data em ISO ou dd/mm/aa(aa), com ou sem hora; None se não reconhecer.
 
-    O app só exibe o texto que vem do servidor, então o formato não está no código.
+    O servidor mistura os formatos: "27/01/27 20:00", "26/12/27", "27/01/2027".
     """
     texto = str(valor or "")
     if m := re.search(r"(\d{4})-(\d{2})-(\d{2})", texto):
         ano, mes, dia = m.groups()
-    elif m := re.search(r"(\d{1,2})[/-](\d{1,2})[/-](\d{4})", texto):
+    elif m := re.search(r"(\d{1,2})[/-](\d{1,2})[/-](\d{4}|\d{2})\b", texto):
         dia, mes, ano = m.groups()
+        ano = ano if len(ano) == 4 else f"20{ano}"
     else:
         return None
     try:
@@ -34,11 +36,12 @@ def consumo(data: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return data["painel"].get("consumption") or {}
 
 
-def internet(data: dict[str, Any]) -> dict[str, Any]:
-    """Produto de internet principal: o primeiro com saldo, ou o primeiro que houver."""
-    produtos = [p for k in PRODUTOS_INTERNET if (p := consumo(data).get(k))]
-    com_saldo = [p for p in produtos if p.get("remainingVolume")]
-    return next(iter(com_saldo or produtos), {})
+def internet(data: dict[str, Any]) -> list[dict[str, Any]]:
+    """Produtos que somam a internet da linha: o saldo único ou as partes dele."""
+    painel = consumo(data)
+    if junta := next((p for k in INTERNET_JUNTA if (p := painel.get(k))), None):
+        return [junta]
+    return [p for k in PRODUTOS_INTERNET if (p := painel.get(k))]
 
 
 def em_gb(volume: float | None, unidade: str | None) -> float | None:
@@ -50,16 +53,26 @@ def em_gb(volume: float | None, unidade: str | None) -> float | None:
 
 def internet_restante(data: dict[str, Any]) -> float | None:
     """GB que sobram."""
-    produto = internet(data)
-    if produto.get("unlimited"):
+    produtos = internet(data)
+    volumes = [em_gb(p.get("remainingVolume"), p.get("unit")) for p in produtos]
+    volumes = [v for v in volumes if v is not None]
+    if not volumes or any(p.get("unlimited") for p in produtos):
         return None
-    return em_gb(produto.get("remainingVolume"), produto.get("unit"))
+    return round(sum(volumes), 3)
 
 
 def internet_total(data: dict[str, Any]) -> float | None:
-    """GB da franquia; o app não mostra este campo, então pode vir vazio."""
-    produto = internet(data)
-    return em_gb(produto.get("totalVolume"), produto.get("unit")) or None
+    """GB da franquia: do painel ou, no Lite, do plano.
+
+    ponytail: pacote extra comprado pode deixar o saldo acima da franquia do plano; aí
+    o total vira o próprio saldo. Somar os pacotes do mês se isso incomodar.
+    """
+    produtos = internet(data)
+    if not produtos:
+        return None
+    totais = [em_gb(p.get("totalVolume"), p.get("unit")) or 0 for p in produtos]
+    total = sum(totais) or plano(data).get("internetAmount")
+    return max(total, internet_restante(data) or 0) if total else None
 
 
 def internet_usada(data: dict[str, Any]) -> float | None:
@@ -74,14 +87,14 @@ def internet_usada_pct(data: dict[str, Any]) -> float | None:
     return None if total is None or usada is None else round(usada / total * 100, 1)
 
 
-def extrato_do_dia(data: dict[str, Any], dia: date) -> float | None:
-    """GB usados no dia; dia sem uso não aparece no extrato."""
-    extrato = data["extrato"]
-    if extrato is None:
-        return None
-    dias = extrato.get("consumptionDays") or {}
-    uso = dias.get(dia.strftime("%d-%m-%Y")) or {}
-    return round((uso.get("totalDayDataBytes") or 0) / GB, 3)
+def extrato_por_dia(data: dict[str, Any]) -> dict[str, float]:
+    """GB por dia do mês (AAAA-MM-DD). O extrato anda atrasado: vai até ontem."""
+    dias = (data["extrato"] or {}).get("consumptionDays") or {}
+    return {
+        dia.isoformat(): round((uso.get("totalDayDataBytes") or 0) / GB, 3)
+        for texto, uso in sorted(dias.items())
+        if (dia := data_br(texto))
+    }
 
 
 def extrato_do_mes(data: dict[str, Any]) -> float | None:

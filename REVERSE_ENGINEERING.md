@@ -1,7 +1,8 @@
 # Engenharia reversa do app Vivo Easy
 
 Alvo: `br.com.vivo.vivoeasy` **4.3.12** (versionCode 319), comparado com a 4.3.9 (315).
-Análise **estática** com `jadx` e REA; o app nunca foi executado. Kotlin nativo passado no R8,
+Análise **estática** com `jadx` e REA; o app nunca foi executado. As leituras foram conferidas
+com uma conta Lite real em 27/12/2026. Kotlin nativo passado no R8,
 com os DTOs legíveis em `br.com.zup.vivoeasy3.data.model.*`. O "Vivo Easy Lite" aparece no
 código como **NPV**.
 
@@ -58,7 +59,11 @@ no corpo do erro, com `code = HASHCASH_NOT_FOUND` e o desafio em `detail` (`s6/g
   é `msisdn`. A versão 0.1 desta integração mandava `number` e nunca chegou a entrar.
 - `password` = PBKDF2-HMAC-SHA1(senha, salt `a,0,2,b,3,q,1,l,o,4,7,8,c,9,01,02`, 1000 iterações,
   64 bytes) em hexadecimal (`SecurityUtils.generateHash`). A senha tem 6 caracteres.
-- Só neste POST vão os headers `x-device-*` (marca, modelo, `x-device-uuid` = android_id cru).
+- Só neste POST vão os 7 headers `x-device-*`: `brand`, `model`, `manufacturer`, `fingerPrint`,
+  `userAgent`, `uuid` (android_id cru) e `wifiMacAddress` (constante `02:00:00:00:00:00`). [código]
+  **Com a senha certa e algum deles faltando, o servidor responde 401 sem corpo**; com a senha
+  errada, responde `INVALID_PASSWORD` do mesmo jeito. O conteúdo é livre: a integração manda
+  `Home Assistant`. [servidor]
 - A resposta traz `x-uid` e `x-access-token` nos headers, e `mustMigrateSoon` no corpo.
 - Não há passo de SMS para aparelho novo no login por senha.
 - Sessão expirada (401): o app refaz o login com `isAutoLogin=true` (`el/p.java`).
@@ -83,7 +88,7 @@ Formato do app: `{code, title, text, detail, actionUrl}`. Do gateway: `{statusCo
 | `clients/dashboard/v2` | `DashboardConsumption` | Lite; o clássico usa `clients/dashboard` |
 | `primes/current/status/v3` | `NPVMySubscription` | empresa usa `/v3/b2b`; o clássico usa `/v2` (`MySubscriptionEasyPrimeV2`), sem data de renovação e com as marcas dentro de `plan` |
 | `clients/{msisdn}/status/v2` | `LineStatus` | |
-| `extracts/internet/period/{ano}-{mês}` | `HistoryConsume` | mês sem zero à esquerda; dias em `dd-MM-yyyy`; bytes em base 1024 |
+| `extracts/internet/period/{ano}-{mês}` | `HistoryConsume` | vai só até o dia anterior; mês sem zero à esquerda; dias em `dd-MM-yyyy`; bytes em base 1024 |
 | `purchase-history/{ano}/{mês}/v3` | `Shopping` | clássico usa `/v2`; total em `totalPrice.total` |
 | `notifications/q?startingAt=` | `NotificationResponse` | data em `yyyy-MM-dd` |
 | `mgm/client/v2` | `InfoMgm` | indique e ganhe |
@@ -95,13 +100,18 @@ Detalhes que enganam:
 
 - `consumption` é um mapa `EasyProduct -> Consumption`. `UNLIMITED_INTERNET` é "Gigas que não
   expiram", não internet ilimitada.
-- O app mostra só `remainingVolume`. `totalVolume` existe no DTO, mas nenhuma tela usa, então
-  pode vir vazio.
+- No Lite, a internet vem como `LIMITED_INTERNET` ("Gigas que expiram"), sem `totalVolume`. A
+  franquia está em `plan.internetAmount` da assinatura. [servidor]
+- `clients` do Lite traz `nickname` e não traz `name`. [servidor]
+- `mustMigrateSoon` e `offboardingMessage` ("Em breve o APP Easy sera migrado para o APP Vivo")
+  já vêm ligados em `clients`. [servidor]
 - Voz e SMS (`NATIONAL_VOICE`) aparecem como "Inclusos". Não há campo de minutos nem de SMS.
 - O crédito pré-pago vem junto dos bônus em `wallet.credits`, marcado com `0` na posição 14 do
   `id` (`Credit.isPrepaid`).
-- `nextChargeDate` e `subscriptionExpirationDate` são textos que o app só exibe. O formato
-  `dd/MM/yyyy` é [dedução]; o parser aceita ISO também.
+- As datas mudam de formato: `nextChargeDate` = `27/01/27 20:00`, `subscriptionExpirationDate` =
+  `26/12/27`, `balances[].expirationDate` = `27/01/2027`. [servidor]
+- As semanas do extrato não batem com os dias (parte da semana 1 aparece na 5); só a soma dos
+  dias é igual ao total. [servidor]
 - No clássico, tudo que não é internet é contado em diárias, no campo `daily`.
 - `notifications[].date` vem em UTC, sem fuso.
 - `OfferAddon.daily` é quantidade de diárias, não validade.

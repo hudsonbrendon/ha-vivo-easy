@@ -72,6 +72,9 @@
       }
     },
     "sensor": {
+      "internet_restante": {
+        "name": "Data left"
+      },
       "internet_total": {
         "name": "Data allowance"
       },
@@ -79,13 +82,13 @@
         "name": "Data used"
       },
       "internet_usada_percentual": {
-        "name": "Data used %"
+        "name": "Percentage of data used"
       },
       "internet_por_dia": {
         "name": "Data per day until renewal"
       },
-      "internet_usada_hoje": {
-        "name": "Data used today"
+      "internet_ultimo_dia": {
+        "name": "Data used on the last day"
       },
       "internet_usada_no_mes": {
         "name": "Data used this month"
@@ -137,12 +140,6 @@
       },
       "titular": {
         "name": "Account holder"
-      },
-      "consumo_internet": {
-        "name": "Data left"
-      },
-      "consumo_gigas": {
-        "name": "Gigabytes left"
       },
       "consumo_limited_internet": {
         "name": "Expiring gigabytes"
