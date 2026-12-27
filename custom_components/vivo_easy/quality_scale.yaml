@@ -1,23 +1,25 @@
 rules:
   # Bronze
-  action-setup: done
+  action-setup:
+    status: exempt
+    comment: The integration has no actions.
   appropriate-polling: done
-  brands:
-    status: todo
-    comment: No brand assets submitted to home-assistant/brands yet.
+  brands: done
   common-modules: done
   config-flow: done
   config-flow-test-coverage: done
   dependency-transparency:
     status: exempt
     comment: No external requirements; the API client lives in api.py.
-  docs-actions: done
+  docs-actions:
+    status: exempt
+    comment: The integration has no actions.
   docs-conditions:
     status: exempt
     comment: The integration does not provide conditions.
   docs-high-level-description: done
   docs-installation-instructions: done
-  docs-removal-instructions: todo
+  docs-removal-instructions: done
   docs-triggers:
     status: exempt
     comment: The integration does not provide triggers.
@@ -32,7 +34,9 @@ rules:
   unique-config-entry: done
 
   # Silver
-  action-exceptions: done
+  action-exceptions:
+    status: exempt
+    comment: The integration has no actions.
   config-entry-unloading: done
   docs-configuration-parameters:
     status: exempt
@@ -42,8 +46,8 @@ rules:
   integration-owner: done
   log-when-unavailable: done
   parallel-updates: done
-  reauthentication-flow: todo
-  test-coverage: todo
+  reauthentication-flow: done
+  test-coverage: done
 
   # Gold
   devices: done
@@ -55,27 +59,25 @@ rules:
     status: exempt
     comment: Cloud service; nothing to discover on the network.
   docs-data-update: done
-  docs-examples: todo
+  docs-examples: done
   docs-known-limitations: done
   docs-supported-devices:
     status: exempt
     comment: Cloud service account, not a device.
   docs-supported-functions: done
-  docs-troubleshooting: todo
-  docs-use-cases: todo
+  docs-troubleshooting: done
+  docs-use-cases: done
   dynamic-devices:
     status: exempt
     comment: One config entry is one line; nothing is added dynamically.
-  entity-category: todo
-  entity-device-class: todo
+  entity-category: done
+  entity-device-class: done
   entity-disabled-by-default: todo
   entity-translations: done
   exception-translations: todo
-  icon-translations: todo
-  reconfiguration-flow: todo
-  repair-issues:
-    status: exempt
-    comment: Failures surface through ConfigEntryAuthFailed and entity availability.
+  icon-translations: done
+  reconfiguration-flow: done
+  repair-issues: done
   stale-devices:
     status: exempt
     comment: One config entry is one line; removing the entry removes the device.

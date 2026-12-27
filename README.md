@@ -2,7 +2,7 @@
   <img src="custom_components/vivo_easy/brand/logo@2x.png" alt="Vivo Easy" height="128">
 </p>
 
-# Vivo Easy — Home Assistant
+# Vivo Easy para Home Assistant
 
 [![Tests](https://github.com/hudsonbrendon/ha-vivo-easy/actions/workflows/tests.yml/badge.svg)](https://github.com/hudsonbrendon/ha-vivo-easy/actions/workflows/tests.yml)
 [![Hassfest](https://github.com/hudsonbrendon/ha-vivo-easy/actions/workflows/hassfest.yml/badge.svg)](https://github.com/hudsonbrendon/ha-vivo-easy/actions/workflows/hassfest.yml)
@@ -10,75 +10,151 @@
 [![Release](https://img.shields.io/github/v/release/hudsonbrendon/ha-vivo-easy?sort=semver)](https://github.com/hudsonbrendon/ha-vivo-easy/releases)
 [![Downloads](https://img.shields.io/github/downloads/hudsonbrendon/ha-vivo-easy/total)](https://github.com/hudsonbrendon/ha-vivo-easy/releases)
 [![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://hacs.xyz/)
-[![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2024.6.0%2B-18BCF2?logo=homeassistant&logoColor=white)](https://www.home-assistant.io/)
+[![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2026.10.0%2B-18BCF2?logo=homeassistant&logoColor=white)](https://www.home-assistant.io/)
 [![License](https://img.shields.io/github/license/hudsonbrendon/ha-vivo-easy)](LICENSE)
 
-Integração não-oficial que traz os dados da sua linha **Vivo Easy** para o Home
-Assistant: consumo de internet/voz, gigas, carteira (bônus/cashback), cupons,
-assinatura Easy Prime e status da linha.
+Integração **não oficial** que traz a sua linha **Vivo Easy** ou **Vivo Easy Lite** para o
+Home Assistant:
 
-Baseada em engenharia reversa do app oficial (`br.com.vivo.vivoeasy`). Detalhes
-do protocolo em [`REVERSE_ENGINEERING.md`](REVERSE_ENGINEERING.md).
+- **Internet**: quanto sobra, quanto já usou, uso de hoje e do mês, e quantos GB por dia dá
+  para gastar até a renovação.
+- **Plano**: nome, preço, dia da renovação, validade da assinatura, bônus e forma de pagamento.
+- **Dinheiro**: gasto do mês, carteira de bônus, crédito pré-pago, cupons e o pacote extra
+  mais barato.
+- **Avisos**: linha ativa, problema na renovação, cancelamento agendado e um calendário de
+  vencimentos.
 
-> Projeto pessoal, sem vínculo com a Vivo/Telefônica. Use com a sua própria conta.
+> [!WARNING]
+> A Vivo não tem API pública para clientes. Esta integração usa a mesma API do app Vivo Easy,
+> descoberta por engenharia reversa ([REVERSE_ENGINEERING.md](REVERSE_ENGINEERING.md)). Ela pode
+> parar de funcionar quando a Vivo mudar algo. Projeto pessoal, sem vínculo com a Vivo. Use só
+> com a sua própria linha.
+> A integração só **lê** dados: não compra pacote, não mexe em pagamento e não altera a linha.
 
-## Instalação (HACS)
+## Instalação
 
 [![Abrir no HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=hudsonbrendon&repository=ha-vivo-easy&category=integration)
+
+Ou manualmente no HACS (no HA 2026.11+: **Marketplace**):
+
+1. Menu ⋮ → **Repositórios personalizados**.
+2. URL `https://github.com/hudsonbrendon/ha-vivo-easy`, categoria **Integração** → **Adicionar**.
+3. Procure **Vivo Easy**, clique em **Baixar** e **reinicie** o Home Assistant.
+
+Sem HACS: copie `custom_components/vivo_easy` da
+[última versão](https://github.com/hudsonbrendon/ha-vivo-easy/releases/latest) para
+`/config/custom_components/` e reinicie.
+
+## Configuração
+
 [![Adicionar integração](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=vivo_easy)
 
-1. HACS → repositórios customizados → adicione `hudsonbrendon/ha-vivo-easy`
-   (categoria *Integration*).
-2. Instale "Vivo Easy" e reinicie o Home Assistant.
-3. Ajustes → Dispositivos e Serviços → Adicionar Integração → **Vivo Easy**.
-4. Informe o **número da linha** (com DDD, só dígitos — ex. `5531999999999`) e a
-   **senha do app**.
+| Campo | O que colocar |
+|---|---|
+| Número da linha | DDD + número, só dígitos (ex.: `31999999999`) |
+| Senha do app | a senha de **6 caracteres** do app Vivo Easy |
 
-Instalação manual: copie `custom_components/vivo_easy` para o seu
-`config/custom_components/` e reinicie.
+Trocou a senha no app? Use **Reconfigurar** no menu da integração. Se a Vivo recusar a sessão,
+o Home Assistant pede a senha nova sozinho.
 
 ## Entidades
 
-- **Consumo** — um sensor por produto do dashboard (Internet, Voz e SMS, Gigas…),
-  com volume restante como estado e volume total / renovação / cashback nos
-  atributos. Ilimitado reporta estado vazio.
-- **Carteira** — soma dos créditos (BRL), com detalhe de cada crédito.
-- **Saldo extra** — overbalance em reais.
-- **Cupons** — quantidade disponível + flag de não vistos.
-- **Easy Prime** — plano (com preço), próxima cobrança, expiração.
-- **Titular** — nome, email, CPF mascarado, plano.
-- **Renovações automáticas** — quantidade + lista (componentId para os serviços).
-- **Indique e ganhe** — código e usos.
-- **Notificações** e **Compras do mês** (total gasto).
-- **Linha ativa** (binary sensor) — status/estrangeiro/FWA nos atributos.
+Os dados são atualizados a cada 30 minutos.
 
-Atualização a cada 30 min (cloud polling); os reads complementares são
-best-effort (se um falhar, o resto continua).
-
-## Ações (serviços)
-
-Expostos em Ferramentas do desenvolvedor → Serviços. As sensíveis mandam o
-`x-auth-pwd` automaticamente; as irreversíveis exigem `confirmar: true`.
-
-| Serviço | O que faz |
+| Entidade | O que mostra |
 |---|---|
-| `vivo_easy.comprar_pacote` | Compra um pacote (`offer_id` do catálogo, `coupon_code` opcional) |
-| `vivo_easy.ativar_renovacao` / `cancelar_renovacao` | Liga/desliga renovação automática (`component_id`) |
-| `vivo_easy.renovar_prime` / `reativar_prime` | Renova/reativa o Easy Prime |
-| `vivo_easy.avaliar_app` | Avalia o app (1–5) |
-| `vivo_easy.agendar_cancelamento_linha` | Agenda cancelamento (requer `confirmar`) |
-| `vivo_easy.cancelar_linha` | Cancela a linha — **irreversível** (requer `confirmar`) |
+| `sensor.vivo_easy_internet_restante` | GB que sobram; validade de cada saldo nos atributos |
+| `sensor.vivo_easy_internet_total`, `_usada`, `_usada_em` | franquia, GB usados e percentual (só se a Vivo informar a franquia) |
+| `sensor.vivo_easy_internet_por_dia_ate_a_renovacao` | GB por dia que dá para gastar até a renovação |
+| `sensor.vivo_easy_internet_usada_hoje`, `_usada_no_mes` | extrato de uso; o mês é o do calendário |
+| `sensor.vivo_easy_voz_e_sms` e apps | "Incluso": o app não informa minutos nem SMS restantes |
+| `sensor.vivo_easy_plano`, `_preco_do_plano` | plano atual, com bônus, apps inclusos e pagamento |
+| `sensor.vivo_easy_renovacao_dos_beneficios`, `_dias_para_a_renovacao` | quando a franquia volta |
+| `sensor.vivo_easy_assinatura_valida_ate` | fim da assinatura |
+| `sensor.vivo_easy_gasto_no_mes` | total do mês, com a lista de compras |
+| `sensor.vivo_easy_carteira`, `_credito_pre_pago`, `_cupons` | bônus, crédito e cupons |
+| `sensor.vivo_easy_pacote_extra_mais_barato` | menor preço, com todos os pacotes nos atributos |
+| `sensor.vivo_easy_avisos`, `_notificacoes` | avisos da tela inicial e notificações do app |
+| `sensor.vivo_easy_indique_e_ganhe`, `_titular` | código de indicação e nome do titular |
+| `sensor.vivo_easy_renovacoes_automaticas`, `_limite_de_compras_disponivel` | só no Vivo Easy clássico |
+| `binary_sensor.vivo_easy_linha_ativa` | linha ativa |
+| `binary_sensor.vivo_easy_problema_na_renovacao` | a cobrança da renovação falhou |
+| `binary_sensor.vivo_easy_aguardando_renovacao`, `_cancelamento_agendado` | situação da assinatura |
+| `calendar.vivo_easy_vencimentos` | renovação, fim da assinatura, bônus e cupons |
 
-> ⚠️ Compras/renovações gastam créditos ou cobram no cartão. Cancelamentos
-> mexem na sua linha. Use com cuidado.
+## Exemplos de automação
+
+**Avisar quando a internet estiver acabando**
+
+```yaml
+alias: Vivo Easy - internet acabando
+triggers:
+  - trigger: numeric_state
+    entity_id: sensor.vivo_easy_internet_restante
+    below: 5
+actions:
+  - action: notify.notify
+    data:
+      message: >-
+        Restam {{ states('sensor.vivo_easy_internet_restante') }} GB
+        e faltam {{ states('sensor.vivo_easy_dias_para_a_renovacao') }} dias para renovar.
+```
+
+**Avisar se a renovação falhar**
+
+```yaml
+alias: Vivo Easy - renovação falhou
+triggers:
+  - trigger: state
+    entity_id: binary_sensor.vivo_easy_problema_na_renovacao
+    to: "on"
+actions:
+  - action: notify.notify
+    data:
+      message: "A renovação do Vivo Easy falhou. Confira o pagamento no app."
+```
+
+## Solução de problemas
+
+| Sintoma | Causa e solução |
+|---|---|
+| "Senha recusada pela Vivo" | Confira a senha no app Vivo Easy. Não é a senha do app Vivo nem do Meu Vivo |
+| "Este número não é uma linha Vivo Easy" | A linha é de outro plano (Controle, Pós, Pré) |
+| "A Vivo levou esta linha para o app Vivo" | A Vivo está migrando clientes. Nessas linhas o login do Vivo Easy deixa de existir |
+| "O servidor recusou a versão do app" | A Vivo aposentou a versão que a integração imita. Abra uma issue |
+| Um sensor "desconhecido" | Aquela leitura falhou ou a Vivo não informa o dado para a sua linha |
+
+Para abrir uma issue, mande o **diagnóstico** (menu ⋮ da integração → **Baixar diagnóstico**):
+ele traz as respostas da Vivo sem nome, número, CPF, e-mail e senha. Confira antes de publicar.
+Para logs detalhados:
+
+```yaml
+logger:
+  logs:
+    custom_components.vivo_easy: debug
+```
+
+## Privacidade
+
+O número e o hash da senha ficam salvos só no seu Home Assistant (e nos backups dele). O hash
+serve para entrar na conta, então trate-o como senha. A integração fala apenas com
+`vivo.gateway.zup.me`, o servidor do app Vivo Easy.
+
+## Remoção
+
+**Configurações → Dispositivos e serviços → Vivo Easy → ⋮ → Excluir**. Depois, se quiser, remova
+o repositório no HACS.
 
 ## Desenvolvimento
 
 ```bash
-python3 -I tests/test_crypto.py   # valida os primitivos de login/hashcash
+uv run --python 3.14 --with-requirements requirements_test.txt pytest
+uv run --python 3.14 --with-requirements requirements_test.txt ruff check custom_components tests
 ```
 
-## Aviso
+A resposta usada nos testes (`tests/fixtures/lite.json`) foi montada com os nomes de campo do
+app; não é captura de uma conta. Detalhes da API em [REVERSE_ENGINEERING.md](REVERSE_ENGINEERING.md).
 
-A API é privada e pode mudar sem aviso — uma atualização do app pode exigir
-reajuste. A integração só faz leituras.
+## Licença
+
+[MIT](LICENSE)

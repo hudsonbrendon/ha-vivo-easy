@@ -1,6 +1,23 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 - 2026-12-27
+
+Refeita sobre o app 4.3.12, com suporte ao **Vivo Easy Lite**.
+
+- **O login agora segue o app.** O número vai no campo `msisdn`, o `authorization` é
+  `Bearer base64(uid:token)` e a chave é a da 4.3.12. O gateway já recusa a chave antiga.
+- Novos sensores: internet total, usada, usada em %, por dia até a renovação, usada hoje e no
+  mês; preço do plano, dias para a renovação, pacote extra mais barato, avisos, limite de compras.
+- Novos binários: problema na renovação, aguardando renovação, cancelamento agendado.
+- Calendário de vencimentos.
+- Reautenticação e troca de senha pela interface. Só o hash da senha fica guardado.
+- Queda de rede ao iniciar agora tenta de novo; senha recusada pede a nova e não insiste.
+- Aviso em Reparos quando a Vivo marca a conta para migrar ao app Vivo.
+- Corrigido: "gasto no mês" ficava sempre em 0, "linha ativa" ficava desligada com a linha
+  ativa, o pré-pago era somado na carteira e leitura que falhou aparecia como 0.
+- O número da linha saiu do nome do dispositivo e dos `entity_id`.
+- **Removidas as ações** (comprar, renovar, avaliar, cancelar): a compra exige a sessão do
+  antifraude do celular e os corpos das demais estavam errados. A integração só lê.
 
 ## 0.1.1 - 2026-10-30
 
