@@ -32,24 +32,31 @@ APPLICATION_KEY = "0cc041d0d209013f1f3c1e3a3ce09531"
 _PWD_SALT = b"a,0,2,b,3,q,1,l,o,4,7,8,c,9,01,02"
 
 _TIMEOUT = 20
-_MAX_HASHCASH_ZEROS = 6  # acima disso custaria minutos de CPU
+_MAX_HASHCASH_ZEROS = 5  # 6 já custaria perto de 1 min num mini PC
 
 CODE_HASHCASH = "HASHCASH_NOT_FOUND"
 CODE_MAINTENANCE = "SYSTEM_MAINTENANCE"
 CODE_MOVED = "AUDIENCE_BLOCKED"
+CODE_NOT_EASY = "CUSTOMER_NOT_FOUND"
+CODES_REFUSED = {"INVALID_PASSWORD", "CUSTOMER_IS_BLACKLISTED_LOGIN"}
 
 
 class VivoEasyApiError(Exception):
     """Erro da API; `code` é o código do servidor, quando ele manda um."""
 
-    def __init__(self, message: str, code: str | None = None) -> None:
-        """Guarda a mensagem e o código."""
+    def __init__(self, message: str, code: str | None = None, status: int = 0) -> None:
+        """Guarda a mensagem, o código e o status HTTP."""
         super().__init__(message)
         self.code = code
+        self.status = status
 
 
 class VivoEasyApiCommunicationError(VivoEasyApiError):
     """Sem resposta: rede, timeout ou manutenção."""
+
+
+class VivoEasyApiBlockedError(VivoEasyApiError):
+    """Tentar de novo não adianta: linha fora do Easy ou versão do app recusada."""
 
 
 class VivoEasyApiAuthenticationError(VivoEasyApiError):
@@ -153,11 +160,13 @@ class VivoEasyApiClient:
                     "x-device-uuid": self._device_id,
                 },
             )
-        except VivoEasyApiAuthenticationError, VivoEasyApiCommunicationError:
-            raise
         except VivoEasyApiError as err:
-            # O app compara o código, não o status: erro com código é recusa.
-            if err.code and err.code != CODE_MOVED:
+            # Só é recusa o que o servidor chama de recusa, ou um 4xx sem explicação
+            # (insistir com a senha errada pode bloquear a conta). O resto passa.
+            sem_motivo = err.code is None and 400 <= err.status < 500
+            if type(err) is VivoEasyApiError and (
+                err.code in CODES_REFUSED or (sem_motivo and err.status != 429)
+            ):
                 raise VivoEasyApiAuthenticationError(str(err), err.code) from err
             raise
         if not self.logged_in:
@@ -198,14 +207,16 @@ class VivoEasyApiClient:
             (error[k] for k in ("text", "title", "message", "code") if error.get(k)),
             f"HTTP {status}",
         )
-        if code == CODE_MAINTENANCE or status >= 500:
+        if code == CODE_MAINTENANCE:
             raise VivoEasyApiCommunicationError(text, code)
+        if code in (CODE_MOVED, CODE_NOT_EASY):
+            raise VivoEasyApiBlockedError(text, code)
         if status == 403 and not code:
             msg = f"o servidor recusou a versão {APP_VERSION} do app ({text})"
-            raise VivoEasyApiError(msg)
-        if status == 401 and code != CODE_MOVED:
+            raise VivoEasyApiBlockedError(msg)
+        if status == 401:
             raise VivoEasyApiAuthenticationError(text, code)
-        raise VivoEasyApiError(text, code)
+        raise VivoEasyApiError(text, code, status)
 
     async def _send(
         self,

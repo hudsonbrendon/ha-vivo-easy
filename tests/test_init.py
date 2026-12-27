@@ -54,7 +54,7 @@ async def test_linha_lite(
         "sensor.vivo_easy_avisos": "1",
         "sensor.vivo_easy_notificacoes": "1",
         "sensor.vivo_easy_indique_e_ganhe": "FULANO123",
-        "sensor.vivo_easy_titular": "Fulano de Tal",
+        "sensor.vivo_easy_titular": "FULANO DE TAL",
         "binary_sensor.vivo_easy_linha_ativa": "on",
         "binary_sensor.vivo_easy_problema_na_renovacao": "off",
         "binary_sensor.vivo_easy_aguardando_renovacao": "off",
@@ -100,9 +100,15 @@ async def test_linha_easy_classica(
     painel = dados["clients/dashboard"] = dados.pop("clients/dashboard/v2")
     painel["consumption"] = {
         "UNLIMITED_INTERNET": {"remainingVolume": 2048, "unit": "MB"},
-        "TIKTOK": {"title": "TikTok", "remainingVolume": 12, "unit": "DAY"},
+        "TIKTOK": {"title": "TikTok", "daily": 12, "unit": "DAY"},
+        "NATIONAL_VOICE": {"daily": 0},
         "SVA": {"title": "Apps Exclusivos", "cash": 9.9},
     }
+    dados["primes/current/status/v2"] = {
+        "plan": {"title": "Easy Prime", "hasRenewalError": True},
+        "subscriptionExpirationDate": "27/02/2027",
+    }
+    del dados["primes/current/status/v3"]
     dados["renewals"] = {
         "items": [
             {"active": True, "description": "INTERNET"},
@@ -117,6 +123,10 @@ async def test_linha_easy_classica(
 
     assert estado("gigas_que_nao_expiram") == "2.0"
     assert estado("tiktok") == "12"
+    assert estado("voz_e_sms") == "0"
+    assert estado("plano") == "Easy Prime"
+    problema = hass.states.get("binary_sensor.vivo_easy_problema_na_renovacao")
+    assert problema.state == "on"
     assert estado("apps_exclusivos") == "9.9"
     assert estado("renovacoes_automaticas") == "1"
     assert estado("limite_de_compras_disponivel") == "40.0"
@@ -150,12 +160,31 @@ async def test_atualizacao(
     # O catálogo só é lido a cada 12 h.
     assert not [c for c in gateway.caminhos() if c.startswith("catalogs")]
 
+    # Uma leitura que falha fica desconhecida; o binário não pisca para "ok".
+    gateway.erros["primes/current/status/v3"] = (504, {})
+    await passar(31)
+    assert hass.states.get("sensor.vivo_easy_plano").state == "Vivo Easy Lite"
+    problema = "binary_sensor.vivo_easy_problema_na_renovacao"
+    assert hass.states.get(problema).state == "unknown"
+    gateway.erros.clear()
+
     gateway.rede = False
     await passar(31)
     assert hass.states.get("sensor.vivo_easy_plano").state == "unavailable"
 
-    # Senha trocada: pede a nova e não insiste com a velha.
+    # Erro passageiro no login não é senha errada: tenta de novo sozinho.
     gateway.rede = True
+    gateway.n += 100
+    gateway.login = (422, {"code": "GENERIC_ERRORS"})
+    await passar(31)
+    assert not hass.config_entries.flow.async_progress()
+    gateway.login = (200, {"mustMigrateSoon": True})
+    await passar(31)
+    assert hass.states.get("sensor.vivo_easy_plano").state == "Lite 45 GB"
+    aviso = (DOMAIN, f"app_vivo_{entry.entry_id}")
+    assert ir.async_get(hass).async_get_issue(*aviso)
+
+    # Senha trocada: pede a nova e não insiste com a velha.
     gateway.n += 100
     gateway.login = (401, {"code": "INVALID_PASSWORD", "text": "Senha inválida"})
     await passar(31)
@@ -163,7 +192,11 @@ async def test_atualizacao(
     fluxos = hass.config_entries.flow.async_progress()
     assert [f["context"]["source"] for f in fluxos] == [SOURCE_REAUTH]
     await passar(120)
+    await entry.runtime_data.async_refresh()
     assert gateway.chamadas == []
+
+    await hass.config_entries.async_remove(entry.entry_id)
+    assert not ir.async_get(hass).async_get_issue(*aviso)
 
 
 async def test_falhas_ao_iniciar(
@@ -176,7 +209,10 @@ async def test_falhas_ao_iniciar(
     gateway.rede = True
     gateway.login = (422, {"code": "AUDIENCE_BLOCKED", "text": "Tudo no app Vivo"})
     await hass.config_entries.async_reload(entry.entry_id)
-    assert entry.state is ConfigEntryState.SETUP_RETRY
+    # Definitivo: não fica tentando.
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    diag = await async_get_config_entry_diagnostics(hass, entry)
+    assert MSISDN not in json.dumps(diag)
     aviso = f"app_vivo_{entry.entry_id}"
     assert ir.async_get(hass).async_get_issue(DOMAIN, aviso)
     assert not hass.config_entries.flow.async_progress()
@@ -195,7 +231,6 @@ async def test_diagnostico_sem_dados_pessoais(
     texto = json.dumps(diag, ensure_ascii=False)
     for pessoal in (
         MSISDN,
-        "Fulano",
         "12345678909",
         "fulano@example.com",
         "111222333",
@@ -207,6 +242,8 @@ async def test_diagnostico_sem_dados_pessoais(
         entry.data["device_id"],
     ):
         assert pessoal not in texto
+    assert "fulano" not in texto.lower()
+    assert "99999-9999" not in texto
     painel = diag["data"]["painel"]
     assert painel["consumption"]["INTERNET"]["totalVolume"] == 45.0
     assert diag["data"]["assinatura"]["plan"]["title"] == "Lite 45 GB"

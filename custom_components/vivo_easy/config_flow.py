@@ -6,10 +6,9 @@ from collections.abc import Mapping
 import secrets
 from typing import Any
 
-from aiohttp import DummyCookieJar
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_PASSWORD
-from homeassistant.helpers.aiohttp_client import async_create_clientsession
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
     TextSelector,
     TextSelectorConfig,
@@ -20,6 +19,7 @@ import voluptuous as vol
 from .api import (
     CODE_MAINTENANCE,
     CODE_MOVED,
+    CODE_NOT_EASY,
     VivoEasyApiAuthenticationError,
     VivoEasyApiClient,
     VivoEasyApiCommunicationError,
@@ -37,7 +37,7 @@ PASSWORD = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
 ERRORS = {
     CODE_MAINTENANCE: "maintenance",
     CODE_MOVED: "moved_to_vivo_app",
-    "CUSTOMER_NOT_FOUND": "not_easy_line",
+    CODE_NOT_EASY: "not_easy_line",
     "INVALID_PASSWORD": "invalid_auth",
 }
 
@@ -59,7 +59,7 @@ class VivoEasyConfigFlow(ConfigFlow, domain=DOMAIN):
         client = VivoEasyApiClient(
             data[CONF_MSISDN],
             data[CONF_PASSWORD_HASH],
-            async_create_clientsession(self.hass, cookie_jar=DummyCookieJar()),
+            async_get_clientsession(self.hass),
             data[CONF_DEVICE_ID],
         )
         try:
@@ -74,7 +74,7 @@ class VivoEasyConfigFlow(ConfigFlow, domain=DOMAIN):
             self._detail = str(err)
             if error := ERRORS.get(err.code or ""):
                 return {"base": error}
-            if isinstance(err, VivoEasyApiCommunicationError):
+            if isinstance(err, VivoEasyApiCommunicationError) or err.status >= 500:
                 return {"base": "cannot_connect"}
             if isinstance(err, VivoEasyApiAuthenticationError):
                 return {"base": "login_refused"}

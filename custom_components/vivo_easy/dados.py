@@ -35,9 +35,10 @@ def consumo(data: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 
 def internet(data: dict[str, Any]) -> dict[str, Any]:
-    """Produto de internet principal da linha."""
-    produtos = consumo(data)
-    return next((produtos[p] for p in PRODUTOS_INTERNET if produtos.get(p)), {})
+    """Produto de internet principal: o primeiro com saldo, ou o primeiro que houver."""
+    produtos = [p for k in PRODUTOS_INTERNET if (p := consumo(data).get(k))]
+    com_saldo = [p for p in produtos if p.get("remainingVolume")]
+    return next(iter(com_saldo or produtos), {})
 
 
 def em_gb(volume: float | None, unidade: str | None) -> float | None:

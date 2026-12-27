@@ -137,7 +137,8 @@ logger:
 ## Privacidade
 
 O número e o hash da senha ficam salvos só no seu Home Assistant (e nos backups dele). O hash
-serve para entrar na conta, então trate-o como senha. A integração fala apenas com
+serve para entrar na conta, então trate-o como senha. Os atributos dos sensores (compras, avisos,
+notificações) não vão para o histórico. A integração fala apenas com
 `vivo.gateway.zup.me`, o servidor do app Vivo Easy.
 
 ## Remoção

@@ -20,7 +20,6 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.typing import StateType
 from homeassistant.util import dt as dt_util
 
 from . import dados
@@ -115,20 +114,31 @@ def _compras(d: Dados) -> dict[str, Any]:
     }
 
 
+def _gasto(d: Dados) -> float | None:
+    compras = d["compras"]
+    if compras is None:
+        return None
+    total = (compras.get("totalPrice") or {}).get("total")
+    return 0.0 if total is None and not compras.get("purchases") else total
+
+
 def _notificacoes(d: Dados) -> dict[str, Any]:
     ultima = ((d["notificacoes"] or {}).get("notifications") or [{}])[0]
+    quando = dt_util.parse_datetime(str(ultima.get("date") or ""))
     return {
         "titulo": ultima.get("title"),
         "mensagem": ultima.get("body"),
-        "data": ultima.get("date"),
+        # Vem em UTC, sem fuso.
+        "data": quando
+        and dt_util.as_local(
+            quando if quando.tzinfo else quando.replace(tzinfo=dt_util.UTC)
+        ),
         "tipo": ultima.get("type"),
     }
 
 
 def _titular(d: Dados) -> dict[str, Any]:
-    cpf = "".join(c for c in str(d["perfil"].get("cpf") or "") if c.isdigit())
     return {
-        "cpf": f"***.{cpf[3:6]}.***-**" if len(cpf) == 11 else None,
         "cliente_desde": dados.data_br(d["perfil"].get("adherenceDate")),
         "oferta_com_aparelho": d["perfil"].get("hasDevice"),
     }
@@ -210,11 +220,7 @@ SENSORES: tuple[VivoEasySensorDescription, ...] = (
     ),
     _reais(
         "gasto_no_mes",
-        lambda d: (
-            None
-            if d["compras"] is None
-            else (d["compras"].get("totalPrice") or {}).get("total") or 0
-        ),
+        _gasto,
         atributos=_compras,
     ),
     _reais(
@@ -353,20 +359,26 @@ PRODUTOS_TRADUZIDOS = {
     "UNLIMITED_INTERNET",
 }
 # Destes o app só mostra o valor em reais.
-PRODUTOS_EM_REAIS = {"CASHBACK", "INTERNATIONAL", "SVA", "VIVO_SERVICES"}
+PRODUTOS_EM_REAIS = {"INTERNATIONAL", "SVA", "VIVO_SERVICES"}
 
 
-def _produto(chave: str, consumo: dict[str, Any]) -> VivoEasySensorDescription:
+def _produto(
+    chave: str, consumo: dict[str, Any], lite: bool
+) -> VivoEasySensorDescription:
     """Descrição do sensor de consumo de um produto."""
 
     def ler(campo: str) -> Callable[[Dados], Any]:
         return lambda d: (dados.consumo(d).get(chave) or {}).get(campo)
 
-    def volume(d: Dados) -> StateType:
+    def volume(d: Dados) -> float | None:
         produto = dados.consumo(d).get(chave) or {}
         if produto.get("unlimited"):
             return None
         return dados.em_gb(produto.get("remainingVolume"), produto.get("unit"))
+
+    def centavos(d: Dados) -> float | None:
+        valor = volume(d)
+        return None if valor is None else valor / 100
 
     key = f"consumo_{chave.lower()}"
     unidade = consumo.get("unit")
@@ -374,7 +386,7 @@ def _produto(chave: str, consumo: dict[str, Any]) -> VivoEasySensorDescription:
         "titulo": None
         if chave in PRODUTOS_TRADUZIDOS
         else consumo.get("title") or chave.replace("_", " ").capitalize(),
-        "existe": lambda d: chave in dados.consumo(d),
+        "existe": lambda d: bool(dados.consumo(d).get(chave)),
         "atributos": lambda d: {
             "titulo": ler("title")(d),
             "descricao": ler("description")(d),
@@ -392,23 +404,26 @@ def _produto(chave: str, consumo: dict[str, Any]) -> VivoEasySensorDescription:
     }
     if chave in PRODUTOS_EM_REAIS:
         return _reais(key, ler("cash"), **comum)
-    if chave != "NATIONAL_VOICE":
-        if unidade in ("GB", "MB"):
-            return _gb(key, volume, **comum)
-        if unidade in ("DAY", "DAILY"):
-            return VivoEasySensorDescription(
-                key=key,
-                native_unit_of_measurement="diárias",
-                state_class=SensorStateClass.MEASUREMENT,
-                valor=volume,
-                **comum,
-            )
-        if unidade == "MONEY":
-            return _reais(key, volume, **comum)
+    if unidade == "MONEY":
+        return _reais(key, volume, **comum)
+    if unidade == "CENT":
+        return _reais(key, centavos, **comum)
+    # No Easy clássico, tudo que não é internet é contado em diárias, em "daily".
+    diarias = not lite and chave not in dados.PRODUTOS_INTERNET
+    if diarias or (unidade in ("DAY", "DAILY") and chave != "NATIONAL_VOICE"):
+        return VivoEasySensorDescription(
+            key=key,
+            native_unit_of_measurement="diárias",
+            state_class=SensorStateClass.MEASUREMENT,
+            valor=ler("daily") if diarias else volume,
+            **comum,
+        )
+    if unidade in ("GB", "MB") and chave != "NATIONAL_VOICE":
+        return _gb(key, volume, **comum)
     # Voz e SMS e apps do plano: o app mostra "Inclusos", sem quantidade.
     return VivoEasySensorDescription(
         key=key,
-        valor=lambda d: "Incluso" if chave in dados.consumo(d) else None,
+        valor=lambda d: "Incluso" if dados.consumo(d).get(chave) else None,
         **comum,
     )
 
@@ -425,9 +440,11 @@ async def async_setup_entry(
     @callback
     def criar() -> None:
         data = coordinator.data
+        lite = bool((data["perfil"].get("plan") or {}).get("npv"))
         produtos = (
-            _produto(chave, consumo or {})
+            _produto(chave, consumo, lite)
             for chave, consumo in dados.consumo(data).items()
+            if consumo
         )
         novos = [
             d for d in (*SENSORES, *produtos) if d.key not in criados and d.existe(data)

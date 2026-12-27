@@ -5,11 +5,12 @@ from __future__ import annotations
 from aiohttp import DummyCookieJar
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 
 from .api import VivoEasyApiClient
-from .const import CONF_DEVICE_ID, CONF_MSISDN, CONF_PASSWORD_HASH
-from .coordinator import VivoEasyConfigEntry, VivoEasyCoordinator
+from .const import CONF_DEVICE_ID, CONF_MSISDN, CONF_PASSWORD_HASH, DOMAIN
+from .coordinator import VivoEasyConfigEntry, VivoEasyCoordinator, moved_issue_id
 
 PLATFORMS = [Platform.BINARY_SENSOR, Platform.CALENDAR, Platform.SENSOR]
 
@@ -33,3 +34,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: VivoEasyConfigEntry) -> 
 async def async_unload_entry(hass: HomeAssistant, entry: VivoEasyConfigEntry) -> bool:
     """Descarrega a linha."""
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: VivoEasyConfigEntry) -> None:
+    """Apaga o aviso de Reparos da linha removida."""
+    ir.async_delete_issue(hass, DOMAIN, moved_issue_id(entry))

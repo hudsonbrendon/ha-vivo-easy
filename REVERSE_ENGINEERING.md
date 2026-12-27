@@ -69,7 +69,7 @@ Formato do app: `{code, title, text, detail, actionUrl}`. Do gateway: `{statusCo
 
 | Código ou status | Significado |
 |---|---|
-| `INVALID_PASSWORD` | senha errada |
+| `INVALID_PASSWORD`, `CUSTOMER_IS_BLACKLISTED_LOGIN` | login recusado; a integração não insiste |
 | `CUSTOMER_NOT_FOUND` | não é linha Easy |
 | `AUDIENCE_BLOCKED` | a conta foi levada para o app Vivo e este login acabou |
 | `SYSTEM_MAINTENANCE` | manutenção |
@@ -81,7 +81,7 @@ Formato do app: `{code, title, text, detail, actionUrl}`. Do gateway: `{statusCo
 |---|---|---|
 | `clients` | `Client` | `plan.npv` = Lite; `isSdk` = pagamento pelo SDK novo; `overbalance` = pré-pago |
 | `clients/dashboard/v2` | `DashboardConsumption` | Lite; o clássico usa `clients/dashboard` |
-| `primes/current/status/v3` | `NPVMySubscription` | empresa usa `/v3/b2b` |
+| `primes/current/status/v3` | `NPVMySubscription` | empresa usa `/v3/b2b`; o clássico usa `/v2` (`MySubscriptionEasyPrimeV2`), sem data de renovação e com as marcas dentro de `plan` |
 | `clients/{msisdn}/status/v2` | `LineStatus` | |
 | `extracts/internet/period/{ano}-{mês}` | `HistoryConsume` | mês sem zero à esquerda; dias em `dd-MM-yyyy`; bytes em base 1024 |
 | `purchase-history/{ano}/{mês}/v3` | `Shopping` | clássico usa `/v2`; total em `totalPrice.total` |
@@ -102,6 +102,8 @@ Detalhes que enganam:
   `id` (`Credit.isPrepaid`).
 - `nextChargeDate` e `subscriptionExpirationDate` são textos que o app só exibe. O formato
   `dd/MM/yyyy` é [dedução]; o parser aceita ISO também.
+- No clássico, tudo que não é internet é contado em diárias, no campo `daily`.
+- `notifications[].date` vem em UTC, sem fuso.
 - `OfferAddon.daily` é quantidade de diárias, não validade.
 
 ## Por que não há ações

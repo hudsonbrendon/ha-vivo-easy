@@ -35,10 +35,20 @@ def _status(data: dict[str, Any]) -> str | None:
 
 
 def _linha_ativa(data: dict[str, Any]) -> bool | None:
-    # O login do app aceita ACTIVE, ADHERED e ADHERING; os demais são pendência,
-    # cancelamento ou bloqueio.
+    # Os demais são ativação pendente, cancelamento ou bloqueio. MIGRATED e UNKNOW
+    # (sic) o próprio app trata como desconhecido.
     status = _status(data)
-    return None if status is None else status in {"ACTIVE", "ADHERED", "MIGRATED"}
+    if status in (None, "MIGRATED", "UNKNOW"):
+        return None
+    return status in {"ACTIVE", "ADHERED"}
+
+
+def _problema(data: dict[str, Any]) -> bool | None:
+    if data["perfil"].get("isRenewalError"):
+        return True
+    if data["assinatura"] is None:
+        return None
+    return bool(data["assinatura"].get("hasRenewalError"))
 
 
 def _cancelamento(data: dict[str, Any]) -> dict[str, Any]:
@@ -61,9 +71,7 @@ SENSORES = (
     VivoEasyBinaryDescription(
         key="problema_na_renovacao",
         device_class=BinarySensorDeviceClass.PROBLEM,
-        valor=lambda d: bool(
-            assinatura(d).get("hasRenewalError") or d["perfil"].get("isRenewalError")
-        ),
+        valor=_problema,
     ),
     VivoEasyBinaryDescription(
         key="aguardando_renovacao",

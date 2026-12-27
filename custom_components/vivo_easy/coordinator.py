@@ -7,7 +7,7 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryError
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
@@ -15,12 +15,19 @@ from homeassistant.util import dt as dt_util
 from .api import (
     CODE_MOVED,
     VivoEasyApiAuthenticationError,
+    VivoEasyApiBlockedError,
     VivoEasyApiClient,
+    VivoEasyApiCommunicationError,
     VivoEasyApiError,
 )
 from .const import CATALOG_INTERVAL, DOMAIN, LOGGER, SCAN_INTERVAL
 
 type VivoEasyConfigEntry = ConfigEntry[VivoEasyCoordinator]
+
+
+def moved_issue_id(entry: VivoEasyConfigEntry) -> str:
+    """Id do aviso "a Vivo quer levar sua linha para o app Vivo"."""
+    return f"app_vivo_{entry.entry_id}"
 
 
 class VivoEasyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -42,9 +49,15 @@ class VivoEasyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.client = client
         self._catalog: Any = None
         self._catalog_at: datetime | None = None
+        self._refused: str | None = None
+        self._timeouts = 0
 
     async def _async_update_data(self) -> dict[str, Any]:
         """Lê a conta; com a sessão expirada, entra de novo uma única vez."""
+        if self._refused:
+            # Só a reautenticação (que recria o coordinator) tenta outra senha.
+            raise ConfigEntryAuthFailed(self._refused)
+        self._timeouts = 0
         try:
             if not self.client.logged_in:
                 return await self._login_and_read()
@@ -53,10 +66,13 @@ class VivoEasyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             except VivoEasyApiAuthenticationError:
                 return await self._login_and_read()
         except VivoEasyApiAuthenticationError as err:
+            self._refused = str(err)
             raise ConfigEntryAuthFailed(str(err)) from err
-        except VivoEasyApiError as err:
+        except VivoEasyApiBlockedError as err:
             if err.code == CODE_MOVED:
                 self._warn_moved()
+            raise ConfigEntryError(str(err)) from err
+        except VivoEasyApiError as err:
             raise UpdateFailed(str(err)) from err
 
     async def _login_and_read(self) -> dict[str, Any]:
@@ -64,37 +80,32 @@ class VivoEasyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self.client.must_migrate:
             self._warn_moved()
         else:
-            ir.async_delete_issue(self.hass, DOMAIN, self._issue_id)
+            ir.async_delete_issue(self.hass, DOMAIN, moved_issue_id(self.config_entry))
         return await self._read()
-
-    @property
-    def _issue_id(self) -> str:
-        return f"app_vivo_{self.config_entry.entry_id}"
 
     def _warn_moved(self) -> None:
         """A Vivo está levando esta conta para o app Vivo (o login daqui vai parar)."""
         ir.async_create_issue(
             self.hass,
             DOMAIN,
-            self._issue_id,
+            moved_issue_id(self.config_entry),
             is_fixable=False,
             severity=ir.IssueSeverity.WARNING,
             translation_key="app_vivo",
         )
 
     async def _read(self) -> dict[str, Any]:
-        get = self.client.async_get
         # Mesma ordem do app: o perfil diz se a linha é Lite ("npv") ou empresa.
-        perfil = await get("clients")
+        perfil = await self._required("clients")
         lite = bool((perfil.get("plan") or {}).get("npv"))
         data: dict[str, Any] = {
             "perfil": perfil,
-            "painel": await get(f"clients/dashboard{'/v2' if lite else ''}"),
+            "painel": await self._required(f"clients/dashboard{'/v2' if lite else ''}"),
         }
         hoje = dt_util.now().date()
         empresa = "/b2b" if perfil.get("legalEntity") else ""
         caminhos = {
-            "assinatura": f"primes/current/status/v3{empresa}",
+            "assinatura": f"primes/current/status/{'v3' + empresa if lite else 'v2'}",
             "linha": f"clients/{self.client.msisdn}/status/v2",
             # O app manda o mês sem zero à esquerda aqui.
             "extrato": f"extracts/internet/period/{hoje.year}-{hoje.month}",
@@ -112,19 +123,41 @@ class VivoEasyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             caminhos["renovacoes"] = "renewals"
         for chave, caminho in caminhos.items():
             data[chave] = await self._optional(chave, caminho)
+        if data["assinatura"] and not lite:
+            # Na v2 estas marcas ficam dentro do plano.
+            plano = data["assinatura"].get("plan") or {}
+            data["assinatura"] |= {
+                "hasRenewalError": plano.get("hasRenewalError"),
+                "hasScheduledCancellation": plano.get("isScheduledCancellation"),
+            }
 
         agora = dt_util.utcnow()
         if self._catalog_at is None or agora - self._catalog_at > CATALOG_INTERVAL:
-            self._catalog = await self._optional(
+            novo = await self._optional(
                 "catalogo", f"catalogs/clients/addons/internet/v2{empresa}"
             )
-            self._catalog_at = agora if self._catalog is not None else None
+            if novo is not None:
+                self._catalog, self._catalog_at = novo, agora
         data["catalogo"] = self._catalog
         return data
 
-    async def _optional(self, chave: str, caminho: str) -> Any:
+    async def _required(self, caminho: str) -> dict[str, Any]:
+        resposta = await self.client.async_get(caminho)
+        if not isinstance(resposta, dict):
+            msg = "o Vivo Easy respondeu vazio"
+            raise VivoEasyApiError(msg)
+        return resposta
+
+    async def _optional(self, chave: str, caminho: str) -> dict[str, Any] | None:
+        # ponytail: 401 aqui não refaz o login (só `clients` faz, no próximo ciclo);
+        # uma rota proibida para a linha faria um login a cada 30 min.
         try:
-            return await self.client.async_get(caminho)
+            resposta = await self.client.async_get(caminho)
         except VivoEasyApiError as err:
             LOGGER.debug("Leitura '%s' indisponível: %s", chave, err)
+            if isinstance(err, VivoEasyApiCommunicationError):
+                self._timeouts += 1
+                if self._timeouts > 1:  # caiu a rede: não espera as outras
+                    raise
             return None
+        return resposta if isinstance(resposta, dict) else None

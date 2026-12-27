@@ -2,7 +2,7 @@
   "clients": {
     "id": "111222333",
     "externalId": "444555666",
-    "name": "Fulano de Tal",
+    "name": "FULANO DE TAL",
     "email": "fulano@example.com",
     "cpf": "12345678909",
     "msisdn": "31999999999",
@@ -43,7 +43,7 @@
       {"id": 2, "name": "Velho", "value": 1.0, "expired": true}
     ],
     "unseenCoupons": true,
-    "alertCards": [{"id": "a", "title": "Oi, Fulano", "description": "Linha 31999999999"}],
+    "alertCards": [{"id": "a", "title": "Oi, Fulano", "description": "Linha (31) 99999-9999"}],
     "generalAlertCards": null
   },
   "primes/current/status/v3": {

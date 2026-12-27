@@ -11,6 +11,7 @@ import pytest
 
 from custom_components.vivo_easy.api import (
     VivoEasyApiAuthenticationError,
+    VivoEasyApiBlockedError,
     VivoEasyApiClient,
     VivoEasyApiCommunicationError,
     VivoEasyApiError,
@@ -73,14 +74,21 @@ async def test_hashcash_no_corpo_do_erro(
             "INVALID_PASSWORD",
         ),
         ((401, {"message": "x"}), VivoEasyApiAuthenticationError, None),
-        ((403, {"message": "key"}), VivoEasyApiError, None),
+        ((403, {"message": "key"}), VivoEasyApiBlockedError, None),
+        ((400, {"message": "?"}), VivoEasyApiAuthenticationError, None),
+        ((429, {}), VivoEasyApiError, None),
+        ((422, {"code": "GENERIC_ERRORS"}), VivoEasyApiError, "GENERIC_ERRORS"),
         (
             (401, {"code": "SYSTEM_MAINTENANCE"}),
             VivoEasyApiCommunicationError,
             "SYSTEM_MAINTENANCE",
         ),
-        ((422, {"code": "AUDIENCE_BLOCKED"}), VivoEasyApiError, "AUDIENCE_BLOCKED"),
-        ((500, {}), VivoEasyApiCommunicationError, None),
+        (
+            (422, {"code": "AUDIENCE_BLOCKED"}),
+            VivoEasyApiBlockedError,
+            "AUDIENCE_BLOCKED",
+        ),
+        ((500, {}), VivoEasyApiError, None),
     ],
 )
 async def test_erros_de_login(

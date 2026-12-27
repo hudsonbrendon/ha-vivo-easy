@@ -33,7 +33,11 @@ class VivoEasyCalendar(VivoEasyEntity, CalendarEntity):
     def _eventos(self) -> list[CalendarEvent]:
         data = self.coordinator.data
         dados = assinatura(data)
-        cancelamento = dados.get("scheduledCancellationData") or {}
+        cancelamento = (
+            dados.get("scheduledCancellationData") or {}
+            if dados.get("hasScheduledCancellation")
+            else {}
+        )
         itens: list[tuple[date | None, str]] = [
             (renovacao(data), "Vivo Easy: renovação dos benefícios"),
             (
@@ -42,11 +46,14 @@ class VivoEasyCalendar(VivoEasyEntity, CalendarEntity):
             ),
             (data_br(cancelamento.get("scheduleDate")), "Vivo Easy: cancelamento"),
             *(
-                (data_br(c.get("expirationDate")), f"Vence bônus: {c.get('name')}")
+                (
+                    data_br(c.get("expirationDate")),
+                    f"Vence bônus: {c.get('name') or ''}",
+                )
                 for c in creditos(data)
             ),
             *(
-                (data_br(c.get("expiredOn")), f"Vence cupom: {c.get('name')}")
+                (data_br(c.get("expiredOn")), f"Vence cupom: {c.get('name') or ''}")
                 for c in cupons(data)
             ),
         ]
