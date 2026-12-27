@@ -1,0 +1,115 @@
+{
+  "entity": {
+    "binary_sensor": {
+      "linha_ativa": {
+        "default": "mdi:sim"
+      },
+      "aguardando_renovacao": {
+        "default": "mdi:timer-sand"
+      },
+      "cancelamento_agendado": {
+        "default": "mdi:cancel"
+      }
+    },
+    "calendar": {
+      "vencimentos": {
+        "default": "mdi:calendar-alert"
+      }
+    },
+    "sensor": {
+      "internet_total": {
+        "default": "mdi:database"
+      },
+      "internet_usada": {
+        "default": "mdi:database-arrow-up"
+      },
+      "internet_usada_percentual": {
+        "default": "mdi:chart-donut"
+      },
+      "internet_por_dia": {
+        "default": "mdi:calendar-today"
+      },
+      "internet_usada_hoje": {
+        "default": "mdi:calendar-clock"
+      },
+      "internet_usada_no_mes": {
+        "default": "mdi:calendar-month"
+      },
+      "plano": {
+        "default": "mdi:sim"
+      },
+      "preco_do_plano": {
+        "default": "mdi:tag"
+      },
+      "renovacao": {
+        "default": "mdi:calendar-refresh"
+      },
+      "dias_para_renovacao": {
+        "default": "mdi:calendar-end"
+      },
+      "assinatura_valida_ate": {
+        "default": "mdi:calendar-check"
+      },
+      "gasto_no_mes": {
+        "default": "mdi:cash-multiple"
+      },
+      "carteira": {
+        "default": "mdi:wallet"
+      },
+      "credito_pre_pago": {
+        "default": "mdi:cash"
+      },
+      "cupons": {
+        "default": "mdi:ticket-percent"
+      },
+      "pacote_extra_mais_barato": {
+        "default": "mdi:package-variant-plus"
+      },
+      "limite_de_compras": {
+        "default": "mdi:speedometer"
+      },
+      "avisos": {
+        "default": "mdi:alert-circle-outline"
+      },
+      "notificacoes": {
+        "default": "mdi:bell"
+      },
+      "renovacoes_automaticas": {
+        "default": "mdi:autorenew"
+      },
+      "indique_e_ganhe": {
+        "default": "mdi:gift"
+      },
+      "titular": {
+        "default": "mdi:account"
+      },
+      "consumo_internet": {
+        "default": "mdi:web"
+      },
+      "consumo_gigas": {
+        "default": "mdi:web"
+      },
+      "consumo_limited_internet": {
+        "default": "mdi:web-clock"
+      },
+      "consumo_unlimited_internet": {
+        "default": "mdi:web-check"
+      },
+      "consumo_national_voice": {
+        "default": "mdi:phone"
+      },
+      "consumo_international_bundle": {
+        "default": "mdi:phone-outgoing"
+      },
+      "consumo_nonvivocalls": {
+        "default": "mdi:phone-forward"
+      },
+      "consumo_sva_call": {
+        "default": "mdi:phone-settings"
+      },
+      "consumo_sva_external_use": {
+        "default": "mdi:airplane"
+      }
+    }
+  }
+}

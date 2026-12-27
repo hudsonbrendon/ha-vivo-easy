@@ -1,27 +1,416 @@
-"""Sensores do Vivo Easy.
-
-O endpoint `clients/dashboard/v2` devolve `consumption` como um mapa
-`{<EasyProduct>: Consumption}` (ex.: "INTERNET", "NATIONAL_VOICE", "GIGAS").
-Criamos um sensor por produto presente (volume restante) com o resto dos
-campos como atributos, mais carteira, cupons e dados do Easy Prime.
-"""
+"""Sensores do Vivo Easy."""
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
 
-from homeassistant.components.sensor import SensorEntity, SensorStateClass
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntity,
+    SensorEntityDescription,
+    SensorStateClass,
+)
+from homeassistant.const import (
+    PERCENTAGE,
+    EntityCategory,
+    UnitOfInformation,
+    UnitOfTime,
+)
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.typing import StateType
+from homeassistant.util import dt as dt_util
 
+from . import dados
+from .coordinator import VivoEasyConfigEntry, VivoEasyCoordinator
 from .entity import VivoEasyEntity
 
-if TYPE_CHECKING:
-    from homeassistant.core import HomeAssistant
-    from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-
-    from .coordinator import VivoEasyDataUpdateCoordinator
-    from .data import VivoEasyConfigEntry
-
 PARALLEL_UPDATES = 0
+
+type Dados = dict[str, Any]
+
+PAGAMENTOS = {
+    "PIX": "Pix",
+    "AUTOMATIC_PIX": "Pix automático",
+    "CREDIT_CARD": "cartão de crédito",
+    "CREDIT_CARD_WITHOUT_CPF": "cartão de crédito",
+    "DEBIT_CARD": "cartão de débito",
+}
+
+
+@dataclass(frozen=True, kw_only=True)
+class VivoEasySensorDescription(SensorEntityDescription):
+    """Como ler um sensor; `existe` diz se a linha tem esse dado."""
+
+    valor: Callable[[Dados], Any]
+    atributos: Callable[[Dados], dict[str, Any]] | None = None
+    existe: Callable[[Dados], bool] = lambda _: True
+    titulo: str | None = None  # nome pronto, quando não há tradução
+
+
+def _gb(key: str, valor: Callable[[Dados], Any], **extra: Any) -> Any:
+    return VivoEasySensorDescription(
+        key=key,
+        device_class=SensorDeviceClass.DATA_SIZE,
+        native_unit_of_measurement=UnitOfInformation.GIGABYTES,
+        suggested_display_precision=2,
+        valor=valor,
+        **{"state_class": SensorStateClass.MEASUREMENT, **extra},
+    )
+
+
+def _reais(key: str, valor: Callable[[Dados], Any], **extra: Any) -> Any:
+    return VivoEasySensorDescription(
+        key=key,
+        device_class=SensorDeviceClass.MONETARY,
+        native_unit_of_measurement="BRL",
+        suggested_display_precision=2,
+        valor=valor,
+        **extra,
+    )
+
+
+def _hoje() -> Any:
+    return dt_util.now().date()
+
+
+def _plano(d: Dados) -> dict[str, Any]:
+    plano = dados.plano(d)
+    bonus = plano.get("bonus") or {}
+    pagamento = plano.get("paymentMethod")
+    return {
+        "preco_total": plano.get("totalPrice"),
+        "parcelas": plano.get("numberInstallments"),
+        "pagamento": PAGAMENTOS.get(pagamento, pagamento),
+        "bonus": bonus.get("description"),
+        "bonus_validade": bonus.get("deadline"),
+        "apps_inclusos": plano.get("includedApps"),
+        "ofertas_inclusas": [
+            o.get("description") for o in plano.get("includedOffers") or []
+        ],
+        "renovacao": (d.get("pagamento") or {}).get("renewDateMessage"),
+    }
+
+
+def _compras(d: Dados) -> dict[str, Any]:
+    compras = d["compras"] or {}
+    total = compras.get("totalPrice") or {}
+    return {
+        "cartao": total.get("card"),
+        "pix": total.get("pix"),
+        "bonus": total.get("bonus"),
+        "pendentes": len(compras.get("pendingPurchases") or []),
+        "compras": [
+            {
+                "data": c.get("date"),
+                "descricao": c.get("description"),
+                "valor": (c.get("price") or {}).get("total"),
+                "status": c.get("status"),
+                "reembolsada": c.get("isRefunded"),
+            }
+            for c in compras.get("purchases") or []
+        ],
+    }
+
+
+def _notificacoes(d: Dados) -> dict[str, Any]:
+    ultima = ((d["notificacoes"] or {}).get("notifications") or [{}])[0]
+    return {
+        "titulo": ultima.get("title"),
+        "mensagem": ultima.get("body"),
+        "data": ultima.get("date"),
+        "tipo": ultima.get("type"),
+    }
+
+
+def _titular(d: Dados) -> dict[str, Any]:
+    cpf = "".join(c for c in str(d["perfil"].get("cpf") or "") if c.isdigit())
+    return {
+        "cpf": f"***.{cpf[3:6]}.***-**" if len(cpf) == 11 else None,
+        "cliente_desde": dados.data_br(d["perfil"].get("adherenceDate")),
+        "oferta_com_aparelho": d["perfil"].get("hasDevice"),
+    }
+
+
+SENSORES: tuple[VivoEasySensorDescription, ...] = (
+    _gb(
+        "internet_total",
+        dados.internet_total,
+        existe=lambda d: dados.internet_total(d) is not None,
+    ),
+    _gb(
+        "internet_usada",
+        dados.internet_usada,
+        existe=lambda d: dados.internet_usada(d) is not None,
+    ),
+    VivoEasySensorDescription(
+        key="internet_usada_percentual",
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        valor=dados.internet_usada_pct,
+        existe=lambda d: dados.internet_usada_pct(d) is not None,
+    ),
+    _gb("internet_por_dia", lambda d: dados.internet_por_dia(d, _hoje())),
+    _gb(
+        "internet_usada_hoje",
+        lambda d: dados.extrato_do_dia(d, _hoje()),
+        state_class=SensorStateClass.TOTAL_INCREASING,
+    ),
+    _gb(
+        "internet_usada_no_mes",
+        dados.extrato_do_mes,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        atributos=lambda d: {
+            "por_dia": {
+                dia: round((uso.get("totalDayDataBytes") or 0) / dados.GB, 3)
+                for dia, uso in (
+                    (d["extrato"] or {}).get("consumptionDays") or {}
+                ).items()
+            }
+        },
+    ),
+    VivoEasySensorDescription(
+        key="plano",
+        valor=lambda d: (
+            dados.plano(d).get("title")
+            or dados.plano(d).get("name")
+            or (d["perfil"].get("plan") or {}).get("name")
+        ),
+        atributos=_plano,
+    ),
+    _reais(
+        "preco_do_plano",
+        lambda d: (
+            dados.plano(d).get("price") or (d.get("pagamento") or {}).get("planValue")
+        ),
+    ),
+    VivoEasySensorDescription(
+        key="renovacao",
+        device_class=SensorDeviceClass.DATE,
+        valor=dados.renovacao,
+        atributos=lambda d: {"texto": dados.assinatura(d).get("nextChargeDate")},
+    ),
+    VivoEasySensorDescription(
+        key="dias_para_renovacao",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.DAYS,
+        valor=lambda d: dados.dias_para_renovacao(d, _hoje()),
+    ),
+    VivoEasySensorDescription(
+        key="assinatura_valida_ate",
+        device_class=SensorDeviceClass.DATE,
+        valor=lambda d: dados.data_br(
+            dados.assinatura(d).get("subscriptionExpirationDate")
+        ),
+        atributos=lambda d: {
+            "texto": dados.assinatura(d).get("subscriptionExpirationDate")
+        },
+    ),
+    _reais(
+        "gasto_no_mes",
+        lambda d: (
+            None
+            if d["compras"] is None
+            else (d["compras"].get("totalPrice") or {}).get("total") or 0
+        ),
+        atributos=_compras,
+    ),
+    _reais(
+        "carteira",
+        lambda d: round(sum(c.get("value") or 0 for c in dados.creditos(d)), 2),
+        atributos=lambda d: {
+            "creditos": [
+                {
+                    "nome": c.get("name"),
+                    "valor": c.get("value"),
+                    "vence_em": dados.data_br(c.get("expirationDate")),
+                }
+                for c in dados.creditos(d)
+            ]
+        },
+    ),
+    _reais("credito_pre_pago", lambda d: d["perfil"].get("overbalance")),
+    VivoEasySensorDescription(
+        key="cupons",
+        state_class=SensorStateClass.MEASUREMENT,
+        valor=lambda d: len(dados.cupons(d)),
+        atributos=lambda d: {
+            "cupons": [
+                {
+                    "nome": c.get("name"),
+                    "valor": c.get("value"),
+                    "dias_para_vencer": c.get("daysToExpire"),
+                }
+                for c in dados.cupons(d)
+            ],
+            "nao_vistos": d["painel"].get("unseenCoupons"),
+        },
+    ),
+    _reais(
+        "pacote_extra_mais_barato",
+        lambda d: next((o["price"] for o in dados.pacotes(d)), None),
+        atributos=lambda d: {
+            "pacotes": [
+                {
+                    # Pacote de diárias vem com volume 0 e a quantidade em "daily".
+                    "volume": o.get("volume") or o.get("daily"),
+                    "unidade": o.get("unit"),
+                    "preco": o["price"],
+                    "preco_antigo": o.get("oldPrice"),
+                }
+                for o in dados.pacotes(d)
+            ]
+        },
+    ),
+    _reais(
+        "limite_de_compras",
+        lambda d: (d.get("limite") or {}).get("availableLimit"),
+        atributos=lambda d: {
+            nome: (d.get("limite") or {}).get(campo)
+            for nome, campo in (
+                ("limite_escolhido", "chosenLimit"),
+                ("gasto_com_compras", "spentWithPurchases"),
+                ("gasto_com_assinatura", "spentWithPrime"),
+                ("gasto_com_renovacoes", "spentWithAutoRenewals"),
+            )
+        },
+        # Limite 0 ou vazio quer dizer "sem limite".
+        existe=lambda d: bool((d.get("limite") or {}).get("chosenLimit")),
+    ),
+    VivoEasySensorDescription(
+        key="avisos",
+        state_class=SensorStateClass.MEASUREMENT,
+        valor=lambda d: len(dados.avisos(d)),
+        atributos=lambda d: {
+            "avisos": [
+                {"titulo": a.get("title"), "descricao": a.get("description")}
+                for a in dados.avisos(d)
+            ]
+        },
+    ),
+    VivoEasySensorDescription(
+        key="notificacoes",
+        state_class=SensorStateClass.MEASUREMENT,
+        valor=lambda d: (
+            None
+            if d["notificacoes"] is None
+            else len(d["notificacoes"].get("notifications") or [])
+        ),
+        atributos=_notificacoes,
+    ),
+    VivoEasySensorDescription(
+        key="renovacoes_automaticas",
+        state_class=SensorStateClass.MEASUREMENT,
+        valor=lambda d: (
+            None
+            if d.get("renovacoes") is None
+            else sum(bool(r.get("active")) for r in d["renovacoes"].get("items") or [])
+        ),
+        atributos=lambda d: {
+            "itens": [
+                {
+                    "produto": r.get("description"),
+                    "volume": r.get("volume"),
+                    "preco": r.get("offerPrice"),
+                    "ativa": r.get("active"),
+                }
+                for r in (d.get("renovacoes") or {}).get("items") or []
+            ]
+        },
+        # Não se aplica ao Lite: o coordinator nem busca.
+        existe=lambda d: d.get("renovacoes") is not None,
+    ),
+    VivoEasySensorDescription(
+        key="indique_e_ganhe",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        valor=lambda d: (d["indicacao"] or {}).get("code"),
+        atributos=lambda d: {
+            "usos": (d["indicacao"] or {}).get("currentUse"),
+            "usos_maximos": (d["indicacao"] or {}).get("maxUse"),
+        },
+        existe=lambda d: bool((d["indicacao"] or {}).get("code")),
+    ),
+    VivoEasySensorDescription(
+        key="titular",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        valor=lambda d: d["perfil"].get("name"),
+        atributos=_titular,
+    ),
+)
+
+# Produtos que têm nome traduzido; os demais usam o título que a Vivo manda.
+PRODUTOS_TRADUZIDOS = {
+    "GIGAS",
+    "INTERNATIONAL_BUNDLE",
+    "INTERNET",
+    "LIMITED_INTERNET",
+    "NATIONAL_VOICE",
+    "NONVIVOCALLS",
+    "SVA_CALL",
+    "SVA_EXTERNAL_USE",
+    "UNLIMITED_INTERNET",
+}
+# Destes o app só mostra o valor em reais.
+PRODUTOS_EM_REAIS = {"CASHBACK", "INTERNATIONAL", "SVA", "VIVO_SERVICES"}
+
+
+def _produto(chave: str, consumo: dict[str, Any]) -> VivoEasySensorDescription:
+    """Descrição do sensor de consumo de um produto."""
+
+    def ler(campo: str) -> Callable[[Dados], Any]:
+        return lambda d: (dados.consumo(d).get(chave) or {}).get(campo)
+
+    def volume(d: Dados) -> StateType:
+        produto = dados.consumo(d).get(chave) or {}
+        if produto.get("unlimited"):
+            return None
+        return dados.em_gb(produto.get("remainingVolume"), produto.get("unit"))
+
+    key = f"consumo_{chave.lower()}"
+    unidade = consumo.get("unit")
+    comum: dict[str, Any] = {
+        "titulo": None
+        if chave in PRODUTOS_TRADUZIDOS
+        else consumo.get("title") or chave.replace("_", " ").capitalize(),
+        "existe": lambda d: chave in dados.consumo(d),
+        "atributos": lambda d: {
+            "titulo": ler("title")(d),
+            "descricao": ler("description")(d),
+            "ilimitado": ler("unlimited")(d),
+            "diarias": ler("daily")(d),
+            "saldos": [
+                {
+                    "volume": s.get("value"),
+                    "unidade": s.get("type"),
+                    "validade": s.get("expirationDescription"),
+                }
+                for s in ler("balances")(d) or []
+            ],
+        },
+    }
+    if chave in PRODUTOS_EM_REAIS:
+        return _reais(key, ler("cash"), **comum)
+    if chave != "NATIONAL_VOICE":
+        if unidade in ("GB", "MB"):
+            return _gb(key, volume, **comum)
+        if unidade in ("DAY", "DAILY"):
+            return VivoEasySensorDescription(
+                key=key,
+                native_unit_of_measurement="diárias",
+                state_class=SensorStateClass.MEASUREMENT,
+                valor=volume,
+                **comum,
+            )
+        if unidade == "MONEY":
+            return _reais(key, volume, **comum)
+    # Voz e SMS e apps do plano: o app mostra "Inclusos", sem quantidade.
+    return VivoEasySensorDescription(
+        key=key,
+        valor=lambda d: "Incluso" if chave in dados.consumo(d) else None,
+        **comum,
+    )
 
 
 async def async_setup_entry(
@@ -29,392 +418,50 @@ async def async_setup_entry(
     entry: VivoEasyConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Cria os sensores a partir do primeiro refresh do coordinator."""
-    coordinator = entry.runtime_data.coordinator
-    entities: list[SensorEntity] = [
-        VivoEasyWalletSensor(coordinator),
-        VivoEasyCouponsSensor(coordinator),
-        VivoEasyPrimePlanSensor(coordinator),
-        VivoEasyPrimeNextChargeSensor(coordinator),
-        VivoEasyPrimeExpirationSensor(coordinator),
-        VivoEasyClientSensor(coordinator),
-        VivoEasyOverbalanceSensor(coordinator),
-        VivoEasyRenewalsSensor(coordinator),
-        VivoEasyMgmSensor(coordinator),
-        VivoEasyNotificationsSensor(coordinator),
-        VivoEasyPurchaseHistorySensor(coordinator),
-    ]
-    consumption = (coordinator.data.get("dashboard") or {}).get("consumption") or {}
-    entities.extend(
-        VivoEasyConsumptionSensor(coordinator, product) for product in consumption
-    )
-    async_add_entities(entities)
+    """Cria os sensores da linha e os que aparecerem depois (ex.: pacote novo)."""
+    coordinator = entry.runtime_data
+    criados: set[str] = set()
+
+    @callback
+    def criar() -> None:
+        data = coordinator.data
+        produtos = (
+            _produto(chave, consumo or {})
+            for chave, consumo in dados.consumo(data).items()
+        )
+        novos = [
+            d for d in (*SENSORES, *produtos) if d.key not in criados and d.existe(data)
+        ]
+        criados.update(d.key for d in novos)
+        async_add_entities(VivoEasySensor(coordinator, d) for d in novos)
+
+    criar()
+    entry.async_on_unload(coordinator.async_add_listener(criar))
 
 
-class VivoEasyConsumptionSensor(VivoEasyEntity, SensorEntity):
-    """Volume restante de um produto (internet, voz, gigas...)."""
+class VivoEasySensor(VivoEasyEntity, SensorEntity):
+    """Sensor lido do coordinator."""
 
-    _attr_state_class = SensorStateClass.MEASUREMENT
+    entity_description: VivoEasySensorDescription
 
     def __init__(
-        self, coordinator: VivoEasyDataUpdateCoordinator, product: str
+        self, coordinator: VivoEasyCoordinator, description: VivoEasySensorDescription
     ) -> None:
-        """Product = chave do mapa de consumo (ex: INTERNET)."""
-        super().__init__(coordinator)
-        self._product = product
-        self._attr_unique_id = f"{coordinator.client.msisdn}_consumo_{product.lower()}"
-        self._attr_translation_key = "consumption"
-        self._attr_name = product.replace("_", " ").title()
-
-    def _data(self) -> dict[str, Any]:
-        consumption = (self.coordinator.data.get("dashboard") or {}).get(
-            "consumption"
-        ) or {}
-        return consumption.get(self._product) or {}
+        """Inicializa."""
+        super().__init__(coordinator, description.key)
+        self.entity_description = description
+        if description.titulo:
+            self._attr_name = description.titulo
+        else:
+            self._attr_translation_key = description.key
 
     @property
-    def native_value(self) -> float | None:
-        """Volume restante; None quando ilimitado."""
-        data = self._data()
-        if data.get("unlimited"):
-            return None
-        return data.get("remainingVolume")
+    def native_value(self) -> Any:
+        """Estado."""
+        return self.entity_description.valor(self.coordinator.data)
 
     @property
-    def native_unit_of_measurement(self) -> str | None:
-        """Unidade reportada pela API (GB, DAY...)."""
-        return self._data().get("unit")
-
-    @property
-    def extra_state_attributes(self) -> dict[str, Any]:
-        """Demais campos do consumo como atributos."""
-        data = self._data()
-        return {
-            "titulo": data.get("title"),
-            "descricao": data.get("description"),
-            "volume_total": data.get("totalVolume"),
-            "ilimitado": data.get("unlimited"),
-            "renovacao_automatica": data.get("autoRenew"),
-            "diario": data.get("daily"),
-            "cashback": data.get("cash"),
-        }
-
-
-class VivoEasyWalletSensor(VivoEasyEntity, SensorEntity):
-    """Soma dos créditos da carteira (bônus/cashback)."""
-
-    _attr_translation_key = "wallet"
-    _attr_native_unit_of_measurement = "BRL"
-    _attr_state_class = SensorStateClass.MEASUREMENT
-
-    def __init__(self, coordinator: VivoEasyDataUpdateCoordinator) -> None:
-        """Inicializa o sensor de carteira."""
-        super().__init__(coordinator)
-        self._attr_unique_id = f"{coordinator.client.msisdn}_carteira"
-
-    def _credits(self) -> list[dict[str, Any]]:
-        wallet = (self.coordinator.data.get("dashboard") or {}).get("wallet") or {}
-        return wallet.get("credits") or []
-
-    @property
-    def native_value(self) -> float:
-        """Total em reais dos créditos."""
-        return round(sum(float(c.get("value") or 0) for c in self._credits()), 2)
-
-    @property
-    def extra_state_attributes(self) -> dict[str, Any]:
-        """Detalhe de cada crédito."""
-        return {
-            "creditos": [
-                {
-                    "nome": c.get("name"),
-                    "valor": c.get("value"),
-                    "expira_em": c.get("expirationDate"),
-                }
-                for c in self._credits()
-            ]
-        }
-
-
-class VivoEasyCouponsSensor(VivoEasyEntity, SensorEntity):
-    """Quantidade de cupons disponíveis."""
-
-    _attr_translation_key = "coupons"
-    _attr_state_class = SensorStateClass.MEASUREMENT
-
-    def __init__(self, coordinator: VivoEasyDataUpdateCoordinator) -> None:
-        """Inicializa o sensor de cupons."""
-        super().__init__(coordinator)
-        self._attr_unique_id = f"{coordinator.client.msisdn}_cupons"
-
-    @property
-    def native_value(self) -> int:
-        """Número de cupons."""
-        coupons = (self.coordinator.data.get("dashboard") or {}).get("coupons") or []
-        return len(coupons)
-
-    @property
-    def extra_state_attributes(self) -> dict[str, Any]:
-        """Flag de cupons não vistos."""
-        dashboard = self.coordinator.data.get("dashboard") or {}
-        return {"nao_vistos": dashboard.get("unseenCoupons")}
-
-
-class _PrimeSensor(VivoEasyEntity, SensorEntity):
-    """Base para sensores do Easy Prime."""
-
-    def _prime(self) -> dict[str, Any]:
-        return self.coordinator.data.get("prime") or {}
-
-
-class VivoEasyPrimePlanSensor(_PrimeSensor):
-    """Nome do plano Easy Prime atual."""
-
-    _attr_translation_key = "prime_plan"
-
-    def __init__(self, coordinator: VivoEasyDataUpdateCoordinator) -> None:
-        """Inicializa o sensor de plano."""
-        super().__init__(coordinator)
-        self._attr_unique_id = f"{coordinator.client.msisdn}_prime_plano"
-
-    @property
-    def native_value(self) -> str | None:
-        """Nome do plano."""
-        plan = self._prime().get("plan") or {}
-        return plan.get("name") or plan.get("title")
-
-    @property
-    def extra_state_attributes(self) -> dict[str, Any]:
-        """Preço do plano e flags da assinatura."""
-        prime = self._prime()
-        plan = prime.get("plan") or {}
-        return {
-            "preco": plan.get("price"),
-            "preco_total": plan.get("totalPrice"),
-            "tipo": plan.get("type"),
-            "parcelas": plan.get("numberInstallments"),
-            "cartao_ativo": prime.get("hasActiveCreditCard"),
-            "erro_renovacao": prime.get("hasRenewalError"),
-            "cancelamento_agendado": prime.get("hasScheduledCancellation"),
-        }
-
-
-class VivoEasyPrimeNextChargeSensor(_PrimeSensor):
-    """Data da próxima cobrança do Easy Prime."""
-
-    _attr_translation_key = "prime_next_charge"
-
-    def __init__(self, coordinator: VivoEasyDataUpdateCoordinator) -> None:
-        """Inicializa o sensor de próxima cobrança."""
-        super().__init__(coordinator)
-        self._attr_unique_id = f"{coordinator.client.msisdn}_prime_proxima_cobranca"
-
-    @property
-    def native_value(self) -> str | None:
-        """Data da próxima cobrança (string como vem da API)."""
-        return self._prime().get("nextChargeDate")
-
-
-class VivoEasyPrimeExpirationSensor(_PrimeSensor):
-    """Data de expiração da assinatura Easy Prime."""
-
-    _attr_translation_key = "prime_expiration"
-
-    def __init__(self, coordinator: VivoEasyDataUpdateCoordinator) -> None:
-        """Inicializa o sensor de expiração."""
-        super().__init__(coordinator)
-        self._attr_unique_id = f"{coordinator.client.msisdn}_prime_expiracao"
-
-    @property
-    def native_value(self) -> str | None:
-        """Data de expiração (string como vem da API)."""
-        return self._prime().get("subscriptionExpirationDate")
-
-
-def _mask_cpf(cpf: str | None) -> str | None:
-    """Mascara o CPF deixando só os 3 dígitos do meio visíveis."""
-    if not cpf:
-        return cpf
-    digits = "".join(c for c in cpf if c.isdigit())
-    if len(digits) != 11:
-        return "***"
-    return f"***.{digits[3:6]}.***-**"
-
-
-class VivoEasyClientSensor(VivoEasyEntity, SensorEntity):
-    """Nome do titular + dados do perfil (plano, email, cpf mascarado)."""
-
-    _attr_translation_key = "client"
-
-    def __init__(self, coordinator: VivoEasyDataUpdateCoordinator) -> None:
-        """Inicializa o sensor de cliente."""
-        super().__init__(coordinator)
-        self._attr_unique_id = f"{coordinator.client.msisdn}_cliente"
-
-    def _client(self) -> dict[str, Any]:
-        return self.coordinator.data.get("client") or {}
-
-    @property
-    def native_value(self) -> str | None:
-        """Nome do titular."""
-        return self._client().get("name")
-
-    @property
-    def extra_state_attributes(self) -> dict[str, Any]:
-        """Email, CPF mascarado, plano e flags do cliente."""
-        client = self._client()
-        plan = client.get("plan") or {}
-        return {
-            "email": client.get("email"),
-            "cpf": _mask_cpf(client.get("cpf")),
-            "plano": plan.get("name"),
-            "customer_id": client.get("customerId"),
-            "aguardando_renovacao": client.get("isAwaitingRenewal"),
-            "erro_renovacao": client.get("isRenewalError"),
-            "limite_compra": client.get("purchaseLimitValue"),
-        }
-
-
-class VivoEasyOverbalanceSensor(VivoEasyEntity, SensorEntity):
-    """Saldo extra (overbalance) em reais."""
-
-    _attr_translation_key = "overbalance"
-    _attr_native_unit_of_measurement = "BRL"
-    _attr_state_class = SensorStateClass.MEASUREMENT
-
-    def __init__(self, coordinator: VivoEasyDataUpdateCoordinator) -> None:
-        """Inicializa o sensor de saldo extra."""
-        super().__init__(coordinator)
-        self._attr_unique_id = f"{coordinator.client.msisdn}_saldo_extra"
-
-    @property
-    def native_value(self) -> float | None:
-        """Valor do saldo extra."""
-        over = self.coordinator.data.get("overbalance") or {}
-        return over.get("overbalance")
-
-
-class VivoEasyRenewalsSensor(VivoEasyEntity, SensorEntity):
-    """Quantidade de renovações automáticas ativas."""
-
-    _attr_translation_key = "renewals"
-    _attr_state_class = SensorStateClass.MEASUREMENT
-
-    def __init__(self, coordinator: VivoEasyDataUpdateCoordinator) -> None:
-        """Inicializa o sensor de renovações."""
-        super().__init__(coordinator)
-        self._attr_unique_id = f"{coordinator.client.msisdn}_renovacoes"
-
-    def _items(self) -> list[dict[str, Any]]:
-        renewals = self.coordinator.data.get("renewals") or {}
-        return renewals.get("items") or []
-
-    @property
-    def native_value(self) -> int:
-        """Número de renovações."""
-        return len(self._items())
-
-    @property
-    def extra_state_attributes(self) -> dict[str, Any]:
-        """Lista das renovações (componentId usado nos serviços)."""
-        return {
-            "tem_cartao": (self.coordinator.data.get("renewals") or {}).get(
-                "hasCreditCard"
-            ),
-            "itens": [
-                {
-                    "component_id": r.get("componentId"),
-                    "volume": r.get("volume"),
-                    "preco": r.get("offerPrice"),
-                    "ativo": r.get("active"),
-                }
-                for r in self._items()
-            ],
-        }
-
-
-class VivoEasyMgmSensor(VivoEasyEntity, SensorEntity):
-    """Indique e ganhe: código e usos."""
-
-    _attr_translation_key = "mgm"
-
-    def __init__(self, coordinator: VivoEasyDataUpdateCoordinator) -> None:
-        """Inicializa o sensor MGM."""
-        super().__init__(coordinator)
-        self._attr_unique_id = f"{coordinator.client.msisdn}_mgm"
-
-    def _mgm(self) -> dict[str, Any]:
-        return self.coordinator.data.get("mgm") or {}
-
-    @property
-    def native_value(self) -> str | None:
-        """Código de indicação."""
-        return self._mgm().get("code")
-
-    @property
-    def extra_state_attributes(self) -> dict[str, Any]:
-        """Usos e mensagem de compartilhamento."""
-        mgm = self._mgm()
-        return {
-            "usos_atuais": mgm.get("currentUse"),
-            "usos_maximos": mgm.get("maxUse"),
-            "mensagem": mgm.get("message"),
-            "valor_minimo_compra": mgm.get("minPurchaseValue"),
-        }
-
-
-class VivoEasyNotificationsSensor(VivoEasyEntity, SensorEntity):
-    """Quantidade de notificações da conta."""
-
-    _attr_translation_key = "notifications"
-    _attr_state_class = SensorStateClass.MEASUREMENT
-
-    def __init__(self, coordinator: VivoEasyDataUpdateCoordinator) -> None:
-        """Inicializa o sensor de notificações."""
-        super().__init__(coordinator)
-        self._attr_unique_id = f"{coordinator.client.msisdn}_notificacoes"
-
-    @property
-    def native_value(self) -> int | None:
-        """Número de notificações (lista ou campo count)."""
-        data = self.coordinator.data.get("notifications")
-        if data is None:
-            return None
-        if isinstance(data, list):
-            return len(data)
-        items = data.get("notifications") or data.get("items")
-        return len(items) if isinstance(items, list) else data.get("count")
-
-
-class VivoEasyPurchaseHistorySensor(VivoEasyEntity, SensorEntity):
-    """Total gasto em compras no mês corrente."""
-
-    _attr_translation_key = "purchase_history"
-    _attr_native_unit_of_measurement = "BRL"
-    _attr_state_class = SensorStateClass.TOTAL
-
-    def __init__(self, coordinator: VivoEasyDataUpdateCoordinator) -> None:
-        """Inicializa o sensor de histórico de compras."""
-        super().__init__(coordinator)
-        self._attr_unique_id = f"{coordinator.client.msisdn}_historico_compras"
-
-    def _items(self) -> list[dict[str, Any]]:
-        data = self.coordinator.data.get("purchase_history") or {}
-        return data.get("items") or data.get("purchases") or []
-
-    @property
-    def native_value(self) -> float:
-        """Soma dos valores das compras do mês."""
-        total = 0.0
-        for item in self._items():
-            value = item.get("value") or item.get("price") or item.get("amount") or 0
-            try:
-                total += float(value)
-            except TypeError, ValueError:
-                continue
-        return round(total, 2)
-
-    @property
-    def extra_state_attributes(self) -> dict[str, Any]:
-        """Quantidade de compras no mês."""
-        return {"quantidade": len(self._items())}
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Atributos."""
+        atributos = self.entity_description.atributos
+        return atributos(self.coordinator.data) if atributos else None

@@ -1,102 +1,237 @@
-"""Setup, config flow, serviços e diagnóstico do Vivo Easy."""
+"""Integração carregada contra o gateway simulado."""
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock
+from datetime import timedelta
+import json
+from pathlib import Path
 
-from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
-from homeassistant.const import CONF_PASSWORD
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.helpers import device_registry as dr, entity_registry as er
-from pytest_homeassistant_custom_component.common import MockConfigEntry
-from pytest_homeassistant_custom_component.components.diagnostics import (
-    get_diagnostics_for_config_entry,
+from homeassistant.helpers import entity_registry as er, issue_registry as ir
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
 )
-from pytest_homeassistant_custom_component.typing import ClientSessionGenerator
 
-from custom_components.vivo_easy.api import VivoEasyApiAuthenticationError
-from custom_components.vivo_easy.const import CONF_MSISDN, DOMAIN
+from custom_components.vivo_easy.const import DOMAIN
+from custom_components.vivo_easy.diagnostics import async_get_config_entry_diagnostics
 
-from .conftest import MSISDN, PASSWORD, setup_integration
+from .conftest import MSISDN, Gateway, carregar
+
+COMPONENTE = Path(__file__).parent.parent / "custom_components" / DOMAIN
 
 
-async def test_setup_and_unload(
-    hass: HomeAssistant, mock_client: MagicMock, mock_config_entry: MockConfigEntry
+async def test_linha_lite(
+    hass: HomeAssistant, gateway: Gateway, entry: MockConfigEntry
 ) -> None:
-    await setup_integration(hass, mock_config_entry)
-    assert mock_config_entry.state is ConfigEntryState.LOADED
-    mock_client.async_login.assert_awaited_once()
+    await carregar(hass, entry)
+    assert entry.state is ConfigEntryState.LOADED
+    assert gateway.caminhos()[0] == "authenticate?isAutoLogin=true"
+    # Lite não tem estes dois no app.
+    assert not {"renewals", "purchase-limit"} & set(gateway.caminhos())
 
-    registry = er.async_get(hass)
-    wallet = registry.async_get_entity_id("sensor", DOMAIN, f"{MSISDN}_carteira")
-    assert wallet and hass.states.get(wallet).state == "10.5"
-    internet = registry.async_get_entity_id(
-        "sensor", DOMAIN, f"{MSISDN}_consumo_internet"
+    esperado = {
+        "sensor.vivo_easy_internet_restante": "30.0",
+        "sensor.vivo_easy_internet_total": "45.0",
+        "sensor.vivo_easy_internet_usada": "15.0",
+        "sensor.vivo_easy_internet_usada_em": "33.3",
+        "sensor.vivo_easy_internet_por_dia_ate_a_renovacao": "0.97",
+        "sensor.vivo_easy_internet_usada_hoje": "2.0",
+        "sensor.vivo_easy_internet_usada_no_mes": "3.0",
+        "sensor.vivo_easy_voz_e_sms": "Incluso",
+        "sensor.vivo_easy_whatsapp": "Incluso",
+        "sensor.vivo_easy_plano": "Lite 45 GB",
+        "sensor.vivo_easy_preco_do_plano": "50.0",
+        "sensor.vivo_easy_renovacao_dos_beneficios": "2027-01-27",
+        "sensor.vivo_easy_dias_para_a_renovacao": "31",
+        "sensor.vivo_easy_assinatura_valida_ate": "2027-12-27",
+        "sensor.vivo_easy_gasto_no_mes": "50.0",
+        "sensor.vivo_easy_carteira": "7.5",
+        "sensor.vivo_easy_credito_pre_pago": "5.0",
+        "sensor.vivo_easy_cupons": "1",
+        "sensor.vivo_easy_pacote_extra_mais_barato": "10.0",
+        "sensor.vivo_easy_avisos": "1",
+        "sensor.vivo_easy_notificacoes": "1",
+        "sensor.vivo_easy_indique_e_ganhe": "FULANO123",
+        "sensor.vivo_easy_titular": "Fulano de Tal",
+        "binary_sensor.vivo_easy_linha_ativa": "on",
+        "binary_sensor.vivo_easy_problema_na_renovacao": "off",
+        "binary_sensor.vivo_easy_aguardando_renovacao": "off",
+        "binary_sensor.vivo_easy_cancelamento_agendado": "off",
+        "calendar.vivo_easy_vencimentos": "off",
+    }
+    assert {s.entity_id: s.state for s in hass.states.async_all()} == esperado
+
+    plano = hass.states.get("sensor.vivo_easy_plano").attributes
+    assert plano["pagamento"] == "cartão de crédito"
+    assert plano["renovacao"] == "Renova em 27/01"
+    pacotes = hass.states.get("sensor.vivo_easy_pacote_extra_mais_barato")
+    assert [p["preco"] for p in pacotes.attributes["pacotes"]] == [10.0, 25.0]
+
+    eventos = await hass.services.async_call(
+        "calendar",
+        "get_events",
+        {
+            "entity_id": "calendar.vivo_easy_vencimentos",
+            "start_date_time": "2027-01-01 00:00:00",
+            "end_date_time": "2027-02-01 00:00:00",
+        },
+        blocking=True,
+        return_response=True,
     )
-    assert hass.states.get(internet).state == "7.5"
-    line = registry.async_get_entity_id(
-        "binary_sensor", DOMAIN, f"{MSISDN}_linha_ativa"
-    )
-    assert hass.states.get(line).state == "on"
-    client = registry.async_get_entity_id("sensor", DOMAIN, f"{MSISDN}_cliente")
-    assert hass.states.get(client).attributes["cpf"] == "***.456.***-**"
+    assert [
+        (e["start"], e["summary"])
+        for e in eventos["calendar.vivo_easy_vencimentos"]["events"]
+    ] == [
+        ("2027-01-15", "Vence bônus: Cashback"),
+        ("2027-01-20", "Vence cupom: 10% off"),
+        ("2027-01-27", "Vivo Easy: renovação dos benefícios"),
+    ]
 
-    device = dr.async_get(hass).async_get_device_by_identifier(
-        (DOMAIN, MSISDN), mock_config_entry.entry_id
-    )
-    assert device is not None
-    assert hass.services.has_service(DOMAIN, "comprar_pacote")
-
-    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
-    assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
+    assert await hass.config_entries.async_unload(entry.entry_id)
 
 
-async def test_service_renew_prime(
-    hass: HomeAssistant, mock_client: MagicMock, mock_config_entry: MockConfigEntry
+async def test_linha_easy_classica(
+    hass: HomeAssistant, gateway: Gateway, entry: MockConfigEntry
 ) -> None:
-    await setup_integration(hass, mock_config_entry)
-    result = await hass.services.async_call(
-        DOMAIN, "renovar_prime", {}, blocking=True, return_response=True
-    )
-    mock_client.async_renew_prime.assert_awaited_once_with()
-    assert result == {"resultado": {"ok": True}}
+    dados = gateway.dados
+    dados["clients"]["plan"]["npv"] = dados["clients"]["isSdk"] = False
+    painel = dados["clients/dashboard"] = dados.pop("clients/dashboard/v2")
+    painel["consumption"] = {
+        "UNLIMITED_INTERNET": {"remainingVolume": 2048, "unit": "MB"},
+        "TIKTOK": {"title": "TikTok", "remainingVolume": 12, "unit": "DAY"},
+        "SVA": {"title": "Apps Exclusivos", "cash": 9.9},
+    }
+    dados["renewals"] = {
+        "items": [
+            {"active": True, "description": "INTERNET"},
+            {"active": False, "description": "TIKTOK"},
+        ]
+    }
+    dados["purchase-limit"] = {"chosenLimit": 100.0, "availableLimit": 40.0}
+    await carregar(hass, entry)
+
+    def estado(nome: str) -> str:
+        return hass.states.get(f"sensor.vivo_easy_{nome}").state
+
+    assert estado("gigas_que_nao_expiram") == "2.0"
+    assert estado("tiktok") == "12"
+    assert estado("apps_exclusivos") == "9.9"
+    assert estado("renovacoes_automaticas") == "1"
+    assert estado("limite_de_compras_disponivel") == "40.0"
+    # O histórico v3 é só do Lite; o v2 não respondeu: desconhecido, não zero.
+    assert estado("gasto_no_mes") == "unknown"
+    assert hass.states.get("sensor.vivo_easy_internet_total") is None
 
 
-async def test_diagnostics_redacts(
-    hass: HomeAssistant,
-    hass_client: ClientSessionGenerator,
-    mock_client: MagicMock,
-    mock_config_entry: MockConfigEntry,
+async def test_atualizacao(
+    hass: HomeAssistant, gateway: Gateway, entry: MockConfigEntry, freezer
 ) -> None:
-    await setup_integration(hass, mock_config_entry)
-    diag = await get_diagnostics_for_config_entry(hass, hass_client, mock_config_entry)
-    assert diag["entry"]["data"][CONF_PASSWORD] == "**REDACTED**"
-    assert diag["entry"]["data"][CONF_MSISDN] == "**REDACTED**"
-    assert diag["data"]["client"]["cpf"] == "**REDACTED**"
-    assert diag["data"]["client"]["email"] == "**REDACTED**"
-    assert diag["data"]["dashboard"]["consumption"]["INTERNET"]["unit"] == "GB"
+    await carregar(hass, entry)
+
+    async def passar(minutos: int) -> None:
+        gateway.chamadas.clear()
+        freezer.tick(timedelta(minutes=minutos))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    # Sessão expirada: um login silencioso e segue. Pacote novo vira sensor.
+    gateway.n += 100
+    gateway.dados["clients/dashboard/v2"]["consumption"]["TIKTOK"] = {
+        "title": "TikTok",
+        "remainingVolume": 3,
+        "unit": "DAY",
+    }
+    await passar(31)
+    logins = [c for c in gateway.caminhos() if c.startswith("authenticate")]
+    assert logins == ["authenticate?isAutoLogin=true"]
+    assert hass.states.get("sensor.vivo_easy_tiktok").state == "3"
+    # O catálogo só é lido a cada 12 h.
+    assert not [c for c in gateway.caminhos() if c.startswith("catalogs")]
+
+    gateway.rede = False
+    await passar(31)
+    assert hass.states.get("sensor.vivo_easy_plano").state == "unavailable"
+
+    # Senha trocada: pede a nova e não insiste com a velha.
+    gateway.rede = True
+    gateway.n += 100
+    gateway.login = (401, {"code": "INVALID_PASSWORD", "text": "Senha inválida"})
+    await passar(31)
+    assert len(gateway.chamadas) == 2
+    fluxos = hass.config_entries.flow.async_progress()
+    assert [f["context"]["source"] for f in fluxos] == [SOURCE_REAUTH]
+    await passar(120)
+    assert gateway.chamadas == []
 
 
-async def test_config_flow(hass: HomeAssistant, mock_client: MagicMock) -> None:
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": SOURCE_USER}
-    )
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "user"
+async def test_falhas_ao_iniciar(
+    hass: HomeAssistant, gateway: Gateway, entry: MockConfigEntry
+) -> None:
+    gateway.rede = False
+    await carregar(hass, entry)
+    assert entry.state is ConfigEntryState.SETUP_RETRY
 
-    mock_client.async_login.side_effect = VivoEasyApiAuthenticationError("nope")
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_MSISDN: "+55 (31) 99999-9999", CONF_PASSWORD: PASSWORD}
-    )
-    assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": "invalid_auth"}
+    gateway.rede = True
+    gateway.login = (422, {"code": "AUDIENCE_BLOCKED", "text": "Tudo no app Vivo"})
+    await hass.config_entries.async_reload(entry.entry_id)
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    aviso = f"app_vivo_{entry.entry_id}"
+    assert ir.async_get(hass).async_get_issue(DOMAIN, aviso)
+    assert not hass.config_entries.flow.async_progress()
 
-    mock_client.async_login.side_effect = None
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_MSISDN: "+55 (31) 99999-9999", CONF_PASSWORD: PASSWORD}
-    )
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"] == {CONF_MSISDN: MSISDN, CONF_PASSWORD: PASSWORD}
-    assert result["result"].unique_id == MSISDN
+    gateway.login = (200, {"mustMigrateSoon": False})
+    await hass.config_entries.async_reload(entry.entry_id)
+    assert entry.state is ConfigEntryState.LOADED
+    assert not ir.async_get(hass).async_get_issue(DOMAIN, aviso)
+
+
+async def test_diagnostico_sem_dados_pessoais(
+    hass: HomeAssistant, gateway: Gateway, entry: MockConfigEntry
+) -> None:
+    await carregar(hass, entry)
+    diag = await async_get_config_entry_diagnostics(hass, entry)
+    texto = json.dumps(diag, ensure_ascii=False)
+    for pessoal in (
+        MSISDN,
+        "Fulano",
+        "12345678909",
+        "fulano@example.com",
+        "111222333",
+        "444555666",
+        "FULANO123",
+        "SEGREDO10",
+        "4321",
+        entry.data["password_hash"],
+        entry.data["device_id"],
+    ):
+        assert pessoal not in texto
+    painel = diag["data"]["painel"]
+    assert painel["consumption"]["INTERNET"]["totalVolume"] == 45.0
+    assert diag["data"]["assinatura"]["plan"]["title"] == "Lite 45 GB"
+
+
+async def test_traducoes_e_icones(
+    hass: HomeAssistant, gateway: Gateway, entry: MockConfigEntry
+) -> None:
+    def ler(nome: str) -> dict:
+        return json.loads((COMPONENTE / nome).read_text())
+
+    def chaves(obj: object, prefixo: str = "") -> set[str]:
+        if not isinstance(obj, dict):
+            return {prefixo}
+        return {c for k, v in obj.items() for c in chaves(v, f"{prefixo}.{k}")}
+
+    pt = ler("translations/pt-BR.json")
+    assert ler("strings.json") == ler("translations/en.json")
+    assert chaves(pt) == chaves(ler("strings.json"))
+
+    await carregar(hass, entry)
+    icones = ler("icons.json")["entity"]
+    for registro in er.async_entries_for_config_entry(
+        er.async_get(hass), entry.entry_id
+    ):
+        if chave := registro.translation_key:
+            assert chave in pt["entity"][registro.domain]
+            assert chave in icones[registro.domain] or registro.original_device_class

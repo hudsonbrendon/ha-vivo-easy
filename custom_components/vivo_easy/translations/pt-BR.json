@@ -3,99 +3,174 @@
     "step": {
       "user": {
         "title": "Vivo Easy",
-        "description": "Entre com o número da sua linha Vivo Easy (com DDD) e a senha do app.",
+        "description": "Entre com o número da linha e a senha do app Vivo Easy.",
         "data": {
-          "msisdn": "Número da linha (ex: 5531999999999)",
-          "password": "Senha do app Vivo Easy"
+          "msisdn": "Número da linha",
+          "password": "Senha do app"
+        },
+        "data_description": {
+          "msisdn": "DDD + número, só dígitos. Exemplo: 31999999999.",
+          "password": "A senha de 6 caracteres que você usa no app Vivo Easy. Só o hash dela fica guardado, no seu Home Assistant."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Entrar de novo no Vivo Easy",
+        "description": "A Vivo recusou a sessão de {line}. Digite a senha atual do app.",
+        "data": {
+          "password": "Senha do app"
+        },
+        "data_description": {
+          "password": "A senha de 6 caracteres do app Vivo Easy."
+        }
+      },
+      "reconfigure": {
+        "title": "Trocar a senha",
+        "description": "Digite a senha nova de {line}.",
+        "data": {
+          "password": "Senha do app"
+        },
+        "data_description": {
+          "password": "A senha de 6 caracteres do app Vivo Easy."
         }
       }
     },
     "error": {
-      "cannot_connect": "Falha ao conectar no Vivo Easy.",
-      "invalid_auth": "Login recusado pelo Vivo Easy: {error}",
+      "invalid_number": "Número inválido. Use DDD + 9 dígitos.",
+      "password_length": "A senha do Vivo Easy tem 6 caracteres.",
+      "invalid_auth": "Senha recusada pela Vivo.",
+      "login_refused": "A Vivo recusou o login: {error}",
+      "not_easy_line": "Este número não é uma linha Vivo Easy.",
+      "moved_to_vivo_app": "A Vivo levou esta linha para o app Vivo, e o login do Vivo Easy não funciona mais para ela.",
+      "maintenance": "O Vivo Easy está em manutenção. Tente mais tarde.",
+      "cannot_connect": "Sem resposta do Vivo Easy.",
       "unknown": "Erro inesperado: {error}"
     },
     "abort": {
-      "already_configured": "Essa linha já está configurada."
+      "already_configured": "Esta linha já está configurada.",
+      "reauth_successful": "Senha atualizada.",
+      "reconfigure_successful": "Senha atualizada."
     }
   },
   "entity": {
-    "sensor": {
-      "consumption": {
-        "name": "Consumo"
+    "binary_sensor": {
+      "linha_ativa": {
+        "name": "Linha ativa"
       },
-      "wallet": {
-        "name": "Carteira"
+      "problema_na_renovacao": {
+        "name": "Problema na renovação"
       },
-      "coupons": {
-        "name": "Cupons"
+      "aguardando_renovacao": {
+        "name": "Aguardando renovação"
       },
-      "prime_plan": {
-        "name": "Plano Easy Prime"
-      },
-      "prime_next_charge": {
-        "name": "Próxima cobrança"
-      },
-      "prime_expiration": {
-        "name": "Expiração da assinatura"
-      },
-      "client": {
-        "name": "Titular"
-      },
-      "overbalance": {
-        "name": "Saldo extra"
-      },
-      "renewals": {
-        "name": "Renovações automáticas"
-      },
-      "mgm": {
-        "name": "Indique e ganhe"
-      },
-      "notifications": {
-        "name": "Notificações"
-      },
-      "purchase_history": {
-        "name": "Compras do mês"
+      "cancelamento_agendado": {
+        "name": "Cancelamento agendado"
       }
     },
-    "binary_sensor": {
-      "line_active": {
-        "name": "Linha ativa"
+    "calendar": {
+      "vencimentos": {
+        "name": "Vencimentos"
+      }
+    },
+    "sensor": {
+      "internet_total": {
+        "name": "Internet total"
+      },
+      "internet_usada": {
+        "name": "Internet usada"
+      },
+      "internet_usada_percentual": {
+        "name": "Internet usada em %"
+      },
+      "internet_por_dia": {
+        "name": "Internet por dia até a renovação"
+      },
+      "internet_usada_hoje": {
+        "name": "Internet usada hoje"
+      },
+      "internet_usada_no_mes": {
+        "name": "Internet usada no mês"
+      },
+      "plano": {
+        "name": "Plano"
+      },
+      "preco_do_plano": {
+        "name": "Preço do plano"
+      },
+      "renovacao": {
+        "name": "Renovação dos benefícios"
+      },
+      "dias_para_renovacao": {
+        "name": "Dias para a renovação"
+      },
+      "assinatura_valida_ate": {
+        "name": "Assinatura válida até"
+      },
+      "gasto_no_mes": {
+        "name": "Gasto no mês"
+      },
+      "carteira": {
+        "name": "Carteira"
+      },
+      "credito_pre_pago": {
+        "name": "Crédito pré-pago"
+      },
+      "cupons": {
+        "name": "Cupons"
+      },
+      "pacote_extra_mais_barato": {
+        "name": "Pacote extra mais barato"
+      },
+      "limite_de_compras": {
+        "name": "Limite de compras disponível"
+      },
+      "avisos": {
+        "name": "Avisos"
+      },
+      "notificacoes": {
+        "name": "Notificações"
+      },
+      "renovacoes_automaticas": {
+        "name": "Renovações automáticas"
+      },
+      "indique_e_ganhe": {
+        "name": "Indique e ganhe"
+      },
+      "titular": {
+        "name": "Titular"
+      },
+      "consumo_internet": {
+        "name": "Internet restante"
+      },
+      "consumo_gigas": {
+        "name": "Gigas restantes"
+      },
+      "consumo_limited_internet": {
+        "name": "Gigas que expiram"
+      },
+      "consumo_unlimited_internet": {
+        "name": "Gigas que não expiram"
+      },
+      "consumo_national_voice": {
+        "name": "Voz e SMS"
+      },
+      "consumo_international_bundle": {
+        "name": "Ligações internacionais"
+      },
+      "consumo_nonvivocalls": {
+        "name": "Ligações para outras operadoras"
+      },
+      "consumo_sva_call": {
+        "name": "Ligações com outro código"
+      },
+      "consumo_sva_external_use": {
+        "name": "Roaming internacional"
       }
     }
   },
-  "services": {
-    "comprar_pacote": {
-      "name": "Comprar pacote",
-      "description": "Compra um pacote pelo offerId do catálogo."
-    },
-    "ativar_renovacao": {
-      "name": "Ativar renovação",
-      "description": "Ativa renovação automática de um componente."
-    },
-    "cancelar_renovacao": {
-      "name": "Cancelar renovação",
-      "description": "Desativa a renovação automática."
-    },
-    "renovar_prime": {
-      "name": "Renovar Easy Prime",
-      "description": "Renova a assinatura Easy Prime."
-    },
-    "reativar_prime": {
-      "name": "Reativar Easy Prime",
-      "description": "Reativa assinatura cancelada."
-    },
-    "avaliar_app": {
-      "name": "Avaliar o app",
-      "description": "Envia avaliação de 1 a 5 estrelas."
-    },
-    "agendar_cancelamento_linha": {
-      "name": "Agendar cancelamento",
-      "description": "Agenda o cancelamento da linha."
-    },
-    "cancelar_linha": {
-      "name": "Cancelar linha",
-      "description": "Cancela a linha (irreversível)."
+  "issues": {
+    "app_vivo": {
+      "title": "A Vivo quer levar sua linha para o app Vivo",
+      "description": "O servidor avisou que esta conta do Vivo Easy vai ser atendida pelo app Vivo. Quando isso acontecer, o login do Vivo Easy deixa de funcionar e esta integração para de atualizar."
     }
   }
 }

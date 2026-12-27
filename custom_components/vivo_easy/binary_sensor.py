@@ -1,24 +1,85 @@
-"""Binary sensors do Vivo Easy (status da linha)."""
+"""Sensores binários do Vivo Easy."""
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
 
 from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
     BinarySensorEntity,
+    BinarySensorEntityDescription,
 )
+from homeassistant.const import EntityCategory
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from .coordinator import VivoEasyConfigEntry, VivoEasyCoordinator
+from .dados import assinatura, data_br
 from .entity import VivoEasyEntity
 
-if TYPE_CHECKING:
-    from homeassistant.core import HomeAssistant
-    from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-
-    from .coordinator import VivoEasyDataUpdateCoordinator
-    from .data import VivoEasyConfigEntry
-
 PARALLEL_UPDATES = 0
+
+
+@dataclass(frozen=True, kw_only=True)
+class VivoEasyBinaryDescription(BinarySensorEntityDescription):
+    """Como ler um sensor binário."""
+
+    valor: Callable[[dict[str, Any]], bool | None]
+    atributos: Callable[[dict[str, Any]], dict[str, Any]] | None = None
+
+
+def _status(data: dict[str, Any]) -> str | None:
+    return (data["linha"] or {}).get("status") or data["perfil"].get("status")
+
+
+def _linha_ativa(data: dict[str, Any]) -> bool | None:
+    # O login do app aceita ACTIVE, ADHERED e ADHERING; os demais são pendência,
+    # cancelamento ou bloqueio.
+    status = _status(data)
+    return None if status is None else status in {"ACTIVE", "ADHERED", "MIGRATED"}
+
+
+def _cancelamento(data: dict[str, Any]) -> dict[str, Any]:
+    agendado = assinatura(data).get("scheduledCancellationData") or {}
+    return {
+        "data": data_br(agendado.get("scheduleDate")),
+        "depois_vira": {"LINE": "linha cancelada", "PRE": "pré-pago"}.get(
+            agendado.get("nextStage")
+        ),
+    }
+
+
+SENSORES = (
+    VivoEasyBinaryDescription(
+        key="linha_ativa",
+        device_class=BinarySensorDeviceClass.CONNECTIVITY,
+        valor=_linha_ativa,
+        atributos=lambda d: {"status": _status(d)},
+    ),
+    VivoEasyBinaryDescription(
+        key="problema_na_renovacao",
+        device_class=BinarySensorDeviceClass.PROBLEM,
+        valor=lambda d: bool(
+            assinatura(d).get("hasRenewalError") or d["perfil"].get("isRenewalError")
+        ),
+    ),
+    VivoEasyBinaryDescription(
+        key="aguardando_renovacao",
+        valor=lambda d: bool(d["perfil"].get("isAwaitingRenewal")),
+    ),
+    VivoEasyBinaryDescription(
+        key="cancelamento_agendado",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        valor=lambda d: (
+            None
+            if d["assinatura"] is None
+            else bool(d["assinatura"].get("hasScheduledCancellation"))
+        ),
+        atributos=_cancelamento,
+    ),
+)
 
 
 async def async_setup_entry(
@@ -26,46 +87,30 @@ async def async_setup_entry(
     entry: VivoEasyConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Cria o binary sensor de linha ativa."""
-    coordinator = entry.runtime_data.coordinator
-    async_add_entities([VivoEasyLineActiveSensor(coordinator)])
+    """Cria os sensores binários."""
+    async_add_entities(VivoEasyBinarySensor(entry.runtime_data, d) for d in SENSORES)
 
 
-class VivoEasyLineActiveSensor(VivoEasyEntity, BinarySensorEntity):
-    """Linha ativa (status != cancelado/bloqueado)."""
+class VivoEasyBinarySensor(VivoEasyEntity, BinarySensorEntity):
+    """Sensor binário lido do coordinator."""
 
-    _attr_translation_key = "line_active"
-    _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
+    entity_description: VivoEasyBinaryDescription
 
-    def __init__(self, coordinator: VivoEasyDataUpdateCoordinator) -> None:
-        """Inicializa o binary sensor."""
-        super().__init__(coordinator)
-        self._attr_unique_id = f"{coordinator.client.msisdn}_linha_ativa"
-
-    def _line(self) -> dict[str, Any]:
-        return self.coordinator.data.get("line") or {}
+    def __init__(
+        self, coordinator: VivoEasyCoordinator, description: VivoEasyBinaryDescription
+    ) -> None:
+        """Inicializa."""
+        super().__init__(coordinator, description.key)
+        self.entity_description = description
+        self._attr_translation_key = description.key
 
     @property
     def is_on(self) -> bool | None:
-        """True se a linha estiver ativa.
-
-        Enum LineStatus.Status (RE): ADHERED/MIGRATED = ativa; CANCELLED,
-        SUSPENDED_THEFT, PENDING_*, ADHERING*, MIGRATING = inativa.
-        """
-        line = self._line()
-        status = line.get("status")
-        if status is None:
-            return None
-        return str(status).upper() in {"ADHERED", "MIGRATED"}
+        """Estado."""
+        return self.entity_description.valor(self.coordinator.data)
 
     @property
-    def extra_state_attributes(self) -> dict[str, Any]:
-        """Flags do status da linha."""
-        line = self._line()
-        return {
-            "status": line.get("status"),
-            "estrangeiro": line.get("foreign"),
-            "fwa": line.get("fwa"),
-            "fluxo_migracao": line.get("migrationFlow"),
-            "precisa_autenticar": line.get("mustAuthenticate"),
-        }
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Atributos."""
+        atributos = self.entity_description.atributos
+        return atributos(self.coordinator.data) if atributos else None

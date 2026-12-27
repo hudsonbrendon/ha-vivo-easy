@@ -1,92 +1,133 @@
-"""Fixtures: cliente Vivo Easy mockado."""
+"""Gateway do Vivo Easy simulado na camada HTTP.
+
+`fixtures/lite.json` foi montada com os nomes de campo dos DTOs do app 4.3.12; não é
+captura de uma conta real.
+"""
 
 from __future__ import annotations
 
+import base64
 from collections.abc import Generator
-from unittest.mock import AsyncMock, MagicMock, patch
+import json
+from pathlib import Path
+import re
+from typing import Any
 
-from homeassistant.const import CONF_PASSWORD
 from homeassistant.core import HomeAssistant
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.test_util.aiohttp import (
+    AiohttpClientMocker,
+    AiohttpClientMockResponse,
+)
 
-from custom_components.vivo_easy.const import CONF_MSISDN, DOMAIN
+from custom_components.vivo_easy.api import BASE_URL, generate_hash
+from custom_components.vivo_easy.const import (
+    CONF_DEVICE_ID,
+    CONF_MSISDN,
+    CONF_PASSWORD_HASH,
+    DOMAIN,
+)
 
-MSISDN = "5531999999999"
-PASSWORD = "senha123"
+MSISDN = "31999999999"
+PASSWORD = "abc123"
+AGORA = "2026-12-27 15:00:00-03:00"
 
-DASHBOARD = {
-    "consumption": {
-        "INTERNET": {
-            "remainingVolume": 7.5,
-            "totalVolume": 10,
-            "unit": "GB",
-            "unlimited": False,
-        }
-    },
-    "wallet": {"credits": [{"name": "Bônus", "value": 10.5, "expirationDate": None}]},
-    "coupons": [{"id": 1}],
-    "unseenCoupons": True,
-}
-CLIENT = {
-    "name": "Fulano",
-    "email": "f@x.com",
-    "cpf": "12345678901",
-    "plan": {"name": "Easy"},
-}
+
+class Gateway:
+    """Responde como o servidor: exige o token da última resposta."""
+
+    def __init__(self, mocker: AiohttpClientMocker) -> None:
+        self.dados: dict[str, Any] = json.loads(
+            (Path(__file__).parent / "fixtures/lite.json").read_text()
+        )
+        self.erros: dict[str, tuple[int, dict[str, Any]]] = {}
+        self.login: tuple[int, dict[str, Any]] = (200, {"mustMigrateSoon": False})
+        self.chamadas: list[tuple[str, str, Any, dict[str, str]]] = []
+        self.desafio: dict[str, str] = {}
+        self.rede = True
+        self.n = 0
+        self.mocker = mocker
+        for metodo in ("get", "post"):
+            mocker.request(
+                metodo, re.compile(re.escape(BASE_URL)), side_effect=self._responder
+            )
+
+    @property
+    def token(self) -> str:
+        return "Bearer " + base64.b64encode(f"uid:t{self.n}".encode()).decode()
+
+    def caminhos(self) -> list[str]:
+        return [c[1] for c in self.chamadas]
+
+    async def _responder(
+        self, method: str, url: Any, data: Any
+    ) -> AiohttpClientMockResponse:
+        caminho = str(url).removeprefix(f"{BASE_URL}/")
+        headers = dict(self.mocker.mock_calls[-1][3] or {})
+        self.chamadas.append((method, caminho, data, headers))
+        if not self.rede:
+            raise TimeoutError
+
+        def resposta(status: int, corpo: Any, **extra: str) -> Any:
+            return AiohttpClientMockResponse(
+                method, url, status=status, json=corpo, headers=extra
+            )
+
+        if caminho in self.desafio and "x-hashcash" not in headers:
+            return resposta(
+                422,
+                {"code": "HASHCASH_NOT_FOUND", "detail": self.desafio[caminho]},
+            )
+        if caminho.startswith("authenticate"):
+            status, corpo = self.login
+            if status >= 400:
+                return resposta(status, corpo)
+        elif caminho in self.erros:
+            return resposta(*self.erros[caminho])
+        elif caminho != f"clients/{MSISDN}/status/v2" and (
+            headers.get("authorization") != self.token
+        ):
+            return resposta(401, {"statusCode": 401, "message": "Credentials"})
+        else:
+            corpo = self.dados.get(caminho)
+            if corpo is None:
+                return resposta(404, {"message": "not found"})
+        self.n += 1
+        return resposta(200, corpo, **{"x-uid": "uid", "x-access-token": f"t{self.n}"})
 
 
 @pytest.fixture(autouse=True)
 def auto_enable_custom_integrations(enable_custom_integrations: None) -> None:
-    """Enable loading custom integrations in every test."""
+    """Liga as integrações customizadas."""
 
 
 @pytest.fixture
-def mock_client() -> Generator[MagicMock]:
-    """Patch VivoEasyApiClient in the integration and the config flow."""
-    client = MagicMock()
-    client.msisdn = MSISDN
-    client.customer_id = "cust-1"
-    client.async_login = AsyncMock()
-    client.async_get_dashboard = AsyncMock(return_value=DASHBOARD)
-    client.async_get_client = AsyncMock(return_value=CLIENT)
-    client.async_get_line_status = AsyncMock(return_value={"status": "ADHERED"})
-    for name in (
-        "async_get_prime_status",
-        "async_get_renewals",
-        "async_get_overbalance",
-        "async_get_mgm",
-        "async_get_internet_catalog",
-        "async_get_daily_catalog",
-        "async_get_notifications",
-        "async_get_purchase_history",
-    ):
-        setattr(client, name, AsyncMock(return_value={}))
-    client.async_renew_prime = AsyncMock(return_value={"ok": True})
-    with (
-        patch("custom_components.vivo_easy.VivoEasyApiClient", return_value=client),
-        patch(
-            "custom_components.vivo_easy.config_flow.VivoEasyApiClient",
-            return_value=client,
-        ),
-    ):
-        yield client
+async def gateway(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, freezer: Any
+) -> Gateway:
+    await hass.config.async_set_time_zone("America/Sao_Paulo")
+    hass.config.language = "pt-BR"
+    freezer.move_to(AGORA)
+    return Gateway(aioclient_mock)
 
 
 @pytest.fixture
-def mock_config_entry() -> MockConfigEntry:
-    """Config entry for the test line."""
-    return MockConfigEntry(
+def entry(hass: HomeAssistant) -> Generator[MockConfigEntry]:
+    entry = MockConfigEntry(
         domain=DOMAIN,
-        title=f"Vivo Easy {MSISDN}",
+        title="Vivo Easy (final 9999)",
         unique_id=MSISDN,
-        data={CONF_MSISDN: MSISDN, CONF_PASSWORD: PASSWORD},
-        entry_id="01VIVOEASYENTRY0000000001",
+        data={
+            CONF_MSISDN: MSISDN,
+            CONF_PASSWORD_HASH: generate_hash(PASSWORD),
+            CONF_DEVICE_ID: "0123456789abcdef",
+        },
     )
-
-
-async def setup_integration(hass: HomeAssistant, entry: MockConfigEntry) -> None:
-    """Add the entry and load it."""
     entry.add_to_hass(hass)
+    return entry
+
+
+async def carregar(hass: HomeAssistant, entry: MockConfigEntry) -> None:
     await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
