@@ -215,5 +215,66 @@
         "volume": 0.0
       }
     ]
+  },
+  "extracts/internet/period/2026-10": {
+    "totalData": "50 GB",
+    "totalDataBytes": 53687091200,
+    "consumptionDays": {
+      "30-10-2026": {
+        "totalDayData": "30 GB",
+        "totalDayDataBytes": 32212254720
+      },
+      "31-10-2026": {
+        "totalDayData": "20 GB",
+        "totalDayDataBytes": 21474836480
+      }
+    }
+  },
+  "extracts/internet/period/2026-11": {
+    "totalData": "40 GB",
+    "totalDataBytes": 42949672960,
+    "consumptionDays": {
+      "01-11-2026": {
+        "totalDayData": "13 GB",
+        "totalDayDataBytes": 13958643712
+      },
+      "30-11-2026": {
+        "totalDayData": "27 GB",
+        "totalDayDataBytes": 28991029248
+      }
+    }
+  },
+  "purchase-history/2026/10/v3": {
+    "pendingPurchases": [],
+    "purchases": [
+      {
+        "id": "p0",
+        "description": "Gigas avulsos",
+        "date": "2026-10-09T20:55:29.466",
+        "price": {
+          "card": 70.0,
+          "bonus": 30.0,
+          "total": 100.0
+        },
+        "status": "PROCESSED",
+        "isRefunded": false
+      },
+      {
+        "id": "p9",
+        "description": "Gigas avulsos",
+        "date": "2026-10-10T09:00:00.000",
+        "price": {
+          "card": 20.0,
+          "total": 20.0
+        },
+        "status": "PROCESSED",
+        "isRefunded": true
+      }
+    ],
+    "totalPrice": {
+      "card": 70.0,
+      "bonus": 30.0,
+      "total": 100.0
+    }
   }
 }

@@ -14,9 +14,10 @@ from homeassistant.components.binary_sensor import (
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.util import dt as dt_util
 
 from .coordinator import VivoEasyConfigEntry, VivoEasyCoordinator
-from .dados import assinatura, data_br
+from .dados import acaba_em, assinatura, data_br, vai_faltar
 from .entity import VivoEasyEntity
 
 PARALLEL_UPDATES = 0
@@ -62,6 +63,12 @@ def _cancelamento(data: dict[str, Any]) -> dict[str, Any]:
 
 
 SENSORES = (
+    VivoEasyBinaryDescription(
+        key="internet_vai_faltar",
+        device_class=BinarySensorDeviceClass.PROBLEM,
+        valor=lambda d: vai_faltar(d, dt_util.now().date()),
+        atributos=lambda d: {"acaba_em": acaba_em(d, dt_util.now().date())},
+    ),
     VivoEasyBinaryDescription(
         key="linha_ativa",
         device_class=BinarySensorDeviceClass.CONNECTIVITY,

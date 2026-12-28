@@ -54,9 +54,12 @@ def _gb(key: str, valor: Callable[[Dados], Any], **extra: Any) -> Any:
         key=key,
         device_class=SensorDeviceClass.DATA_SIZE,
         native_unit_of_measurement=UnitOfInformation.GIGABYTES,
-        suggested_display_precision=2,
         valor=valor,
-        **{"state_class": SensorStateClass.MEASUREMENT, **extra},
+        **{
+            "state_class": SensorStateClass.MEASUREMENT,
+            "suggested_display_precision": 2,
+            **extra,
+        },
     )
 
 
@@ -118,7 +121,7 @@ def _gasto(d: Dados) -> float | None:
     compras = d["compras"]
     if compras is None:
         return None
-    total = (compras.get("totalPrice") or {}).get("total")
+    total = dados.gasto(compras.get("totalPrice") or {})
     return 0.0 if total is None and not compras.get("purchases") else total
 
 
@@ -194,6 +197,18 @@ SENSORES: tuple[VivoEasySensorDescription, ...] = (
         dados.extrato_do_mes,
         state_class=SensorStateClass.TOTAL_INCREASING,
         atributos=lambda d: {"por_dia": dados.extrato_por_dia(d)},
+    ),
+    _gb(
+        "media_por_mes",
+        dados.media_por_mes,
+        atributos=lambda d: {"por_mes": dados.uso_por_mes(d)},
+    ),
+    _gb("media_por_dia", lambda d: dados.media_por_dia(d, _hoje())),
+    _gb(
+        "previsao_na_renovacao",
+        lambda d: dados.previsao_na_renovacao(d, _hoje()),
+        suggested_display_precision=1,
+        existe=lambda d: dados.previsao_na_renovacao(d, _hoje()) is not None,
     ),
     VivoEasySensorDescription(
         key="plano",

@@ -2,17 +2,25 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import date, timedelta
 import json
 from pathlib import Path
+from unittest.mock import patch
 
+from homeassistant.components.recorder import get_instance
+from homeassistant.components.recorder.statistics import get_last_statistics
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
+from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
     async_fire_time_changed,
 )
+from pytest_homeassistant_custom_component.components.recorder.common import (
+    async_wait_recording_done,
+)
+from sqlalchemy.exc import OperationalError
 
 from custom_components.vivo_easy.const import DOMAIN
 from custom_components.vivo_easy.diagnostics import async_get_config_entry_diagnostics
@@ -39,6 +47,10 @@ async def test_linha_lite(
         "sensor.vivo_easy_internet_por_dia_ate_a_renovacao": "0.97",
         "sensor.vivo_easy_internet_usada_no_ultimo_dia": "2.0",
         "sensor.vivo_easy_internet_usada_no_mes": "3.0",
+        # Outubro 50 e novembro 40; os 30 dias até 26/12 somam 30 GB.
+        "sensor.vivo_easy_media_de_internet_por_mes": "45.0",
+        "sensor.vivo_easy_media_de_internet_por_dia": "1.0",
+        "sensor.vivo_easy_previsao_de_internet_na_renovacao": "-1.0",
         "sensor.vivo_easy_voz_e_sms": "Incluso",
         "sensor.vivo_easy_whatsapp": "Incluso",
         "sensor.vivo_easy_plano": "Lite 45 GB",
@@ -55,6 +67,7 @@ async def test_linha_lite(
         "sensor.vivo_easy_notificacoes": "2",
         "sensor.vivo_easy_indique_e_ganhe": "FULANO123",
         "sensor.vivo_easy_titular": "FULANO DE TAL",
+        "binary_sensor.vivo_easy_internet_vai_faltar": "on",
         "binary_sensor.vivo_easy_linha_ativa": "on",
         "binary_sensor.vivo_easy_problema_na_renovacao": "off",
         "binary_sensor.vivo_easy_aguardando_renovacao": "off",
@@ -70,6 +83,10 @@ async def test_linha_lite(
     assert extrato.attributes["dia"] == "2026-12-26"
     restante = hass.states.get("sensor.vivo_easy_internet_restante")
     assert restante.attributes["saldos"][0]["validade"] == "Válidos até 27/01/2027"
+    media = hass.states.get("sensor.vivo_easy_media_de_internet_por_mes")
+    assert media.attributes["por_mes"] == {"2026-10": 50.0, "2026-11": 40.0}
+    vai_faltar = hass.states.get("binary_sensor.vivo_easy_internet_vai_faltar")
+    assert vai_faltar.attributes["acaba_em"] == date(2027, 1, 26)
     pacotes = hass.states.get("sensor.vivo_easy_pacote_extra_mais_barato")
     assert pacotes.attributes["pacotes"][0]["unidade"] == "GB"
     assert [p["preco"] for p in pacotes.attributes["pacotes"]] == [10.0, 25.0]
@@ -143,6 +160,69 @@ async def test_linha_easy_classica(
     assert hass.states.get("sensor.vivo_easy_internet_total") is None
 
 
+async def test_historico(
+    hass: HomeAssistant, gateway: Gateway, entry: MockConfigEntry
+) -> None:
+    async def ler(qual: str) -> list[tuple[str, float, float]]:
+        await async_wait_recording_done(hass)
+        achado = await get_instance(hass).async_add_executor_job(
+            get_last_statistics,
+            hass,
+            99,
+            f"{DOMAIN}:{qual}_9999",
+            False,
+            {"state", "sum"},
+        )
+        return [
+            (
+                f"{dt_util.as_local(dt_util.utc_from_timestamp(p['start'])):%d/%m %H}",
+                p["state"],
+                p["sum"],
+            )
+            for p in reversed(achado.get(f"{DOMAIN}:{qual}_9999", []))
+        ]
+
+    await carregar(hass, entry)
+    assert await ler("internet") == [
+        ("30/10 00", 30, 30),
+        ("31/10 00", 20, 50),
+        ("01/11 00", 13, 63),
+        ("30/11 00", 27, 90),
+        ("25/12 00", 1, 91),
+        ("26/12 00", 2, 93),
+    ]
+    # O bônus da carteira não é dinheiro gasto e a compra reembolsada não conta.
+    gasto = [("09/10 00", 70, 70), ("10/10 00", 0, 70), ("27/12 00", 50, 120)]
+    assert await ler("gasto") == gasto
+
+    # Agosto e um dia corrigido chegam depois; outubro falha e fica o que já estava.
+    dados = gateway.dados
+    dia = dados["extracts/internet/period/2026-10"]["consumptionDays"]["30-10-2026"]
+    dados["extracts/internet/period/2026-8"] = {"consumptionDays": {"05-08-2026": dia}}
+    dados["extracts/internet/period/2026-12"]["consumptionDays"]["25-12-2026"] = dia
+    gateway.erros["extracts/internet/period/2026-10"] = (500, {})
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert await ler("internet") == [
+        ("05/08 00", 30, 30),
+        ("30/10 00", 30, 60),
+        ("31/10 00", 20, 80),
+        ("01/11 00", 13, 93),
+        ("30/11 00", 27, 120),
+        ("25/12 00", 30, 150),
+        ("26/12 00", 2, 152),
+    ]
+    assert await ler("gasto") == gasto
+
+    # Banco fora do ar não derruba os sensores.
+    with patch(
+        "custom_components.vivo_easy.estatisticas.get_last_statistics",
+        side_effect=OperationalError("", None, Exception()),
+    ):
+        await hass.config_entries.async_reload(entry.entry_id)
+    assert entry.state is ConfigEntryState.LOADED
+
+
 async def test_atualizacao(
     hass: HomeAssistant, gateway: Gateway, entry: MockConfigEntry, freezer
 ) -> None:
@@ -205,6 +285,45 @@ async def test_atualizacao(
 
     await hass.config_entries.async_remove(entry.entry_id)
     assert not ir.async_get(hass).async_get_issue(*aviso)
+
+
+async def test_quando_le_o_historico(
+    hass: HomeAssistant, gateway: Gateway, entry: MockConfigEntry, freezer
+) -> None:
+    def lidos() -> list[str]:
+        meses = [c for c in gateway.caminhos() if c.startswith("extracts")]
+        gateway.chamadas.clear()
+        return [c.rsplit("/", 1)[1] for c in meses]
+
+    async def passar(**tempo: int) -> list[str]:
+        freezer.tick(timedelta(**tempo))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        return lidos()
+
+    fechados = [f"2026-{mes}" for mes in range(7, 12)]
+    novembro = "extracts/internet/period/2026-11"
+    gateway.erros[novembro] = (504, {})
+    # Meses antigos sem resposta não impedem a linha de carregar.
+    gateway.lentos = {f"extracts/internet/period/2026-{mes}" for mes in (7, 8)}
+    await carregar(hass, entry)
+    assert entry.state is ConfigEntryState.LOADED
+    assert lidos() == ["2026-12", "2026-7", "2026-8"]
+
+    gateway.lentos = set()
+    assert await passar(minutes=31) == ["2026-12", *fechados]
+    # O mês passado faltou: só ele é tentado de novo, até responder.
+    assert await passar(minutes=31) == ["2026-12", "2026-11"]
+    gateway.erros.clear()
+    assert await passar(minutes=31) == ["2026-12", "2026-11"]
+    assert await passar(minutes=31) == ["2026-12"]
+    assert await passar(hours=13) == ["2026-12", *fechados]
+
+    # Na virada, o mês que fechou passa para o histórico na mesma hora.
+    freezer.move_to("2027-01-01 00:00:10-03:00")
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert lidos() == ["2027-1", *fechados[1:], "2026-12"]
 
 
 async def test_falhas_ao_iniciar(

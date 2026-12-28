@@ -88,8 +88,8 @@ Formato do app: `{code, title, text, detail, actionUrl}`. Do gateway: `{statusCo
 | `clients/dashboard/v2` | `DashboardConsumption` | Lite; o clássico usa `clients/dashboard` |
 | `primes/current/status/v3` | `NPVMySubscription` | empresa usa `/v3/b2b`; o clássico usa `/v2` (`MySubscriptionEasyPrimeV2`), sem data de renovação e com as marcas dentro de `plan` |
 | `clients/{msisdn}/status/v2` | `LineStatus` | |
-| `extracts/internet/period/{ano}-{mês}` | `HistoryConsume` | vai só até o dia anterior; mês sem zero à esquerda; dias em `dd-MM-yyyy`; bytes em base 1024 |
-| `purchase-history/{ano}/{mês}/v3` | `Shopping` | clássico usa `/v2`; total em `totalPrice.total` |
+| `extracts/internet/period/{ano}-{mês}` | `HistoryConsume` | vai só até o dia anterior; mês sem zero à esquerda; dias em `dd-MM-yyyy`; bytes em base 1024; só o mês atual e os cinco anteriores (antes disso, 500 `GENERAL_ERROR`) |
+| `purchase-history/{ano}/{mês}/v3` | `Shopping` | clássico usa `/v2`; total em `totalPrice.total` e inclui o que o bônus pagou; mês mais antigo que seis meses atrás dá 410 |
 | `notifications/q?startingAt=` | `NotificationResponse` | data em `yyyy-MM-dd` |
 | `mgm/client/v2` | `InfoMgm` | indique e ganhe |
 | `catalogs/clients/addons/internet/v2` | `CatalogInternet` | empresa usa `/b2b`; lido a cada 12 h |
