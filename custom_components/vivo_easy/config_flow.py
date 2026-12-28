@@ -91,7 +91,8 @@ class VivoEasyConfigFlow(ConfigFlow, domain=DOMAIN):
             if msisdn is None:
                 errors[CONF_MSISDN] = "invalid_number"
             else:
-                await self.async_set_unique_id(msisdn)
+                # Um envio que ficou preso (conexão caiu) não pode travar o próximo.
+                await self.async_set_unique_id(msisdn, raise_on_progress=False)
                 self._abort_if_unique_id_configured()
                 data = {
                     CONF_MSISDN: msisdn,

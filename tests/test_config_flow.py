@@ -68,6 +68,16 @@ async def test_erros(
     assert (await enviar(hass))["errors"] == {"base": erro}
 
 
+async def test_envio_preso_nao_trava_o_proximo(
+    hass: HomeAssistant, gateway: Gateway
+) -> None:
+    gateway.rede = False
+    preso = await enviar(hass)  # formulário com erro que ninguém fechou
+    assert preso["errors"] == {"base": "cannot_connect"}
+    gateway.rede = True
+    assert (await enviar(hass))["type"] is FlowResultType.CREATE_ENTRY
+
+
 async def test_dados_invalidos_nao_chamam_o_servidor(
     hass: HomeAssistant, gateway: Gateway
 ) -> None:
