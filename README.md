@@ -16,8 +16,11 @@
 Integração **não oficial** que traz a sua linha **Vivo Easy** ou **Vivo Easy Lite** para o
 Home Assistant:
 
-- **Internet**: quanto sobra, quanto já usou, uso de hoje e do mês, e quantos GB por dia dá
-  para gastar até a renovação.
+- **Internet**: quanto sobra, quanto já usou, uso do último dia e do mês, e quantos GB por dia
+  dá para gastar até a renovação.
+- **Histórico**: uso por dia e gasto dos últimos seis meses, guardados nas estatísticas do Home
+  Assistant, e a média por mês e por dia.
+- **Previsão**: se a internet dura até a renovação e, se não durar, em que dia acaba.
 - **Plano**: nome, preço, dia da renovação, validade da assinatura, bônus e forma de pagamento.
 - **Dinheiro**: gasto do mês, carteira de bônus, crédito pré-pago, cupons e o pacote extra
   mais barato.
@@ -67,11 +70,15 @@ Os dados são atualizados a cada 30 minutos.
 | `sensor.vivo_easy_internet_total`, `_internet_usada`, `_percentual_de_internet_usada` | franquia, GB usados e percentual |
 | `sensor.vivo_easy_internet_por_dia_ate_a_renovacao` | GB por dia que dá para gastar até a renovação |
 | `sensor.vivo_easy_internet_usada_no_ultimo_dia`, `_internet_usada_no_mes` | extrato de uso. Vai só até o dia anterior (data no atributo `dia`); o mês é o do calendário, não o do plano |
+| `sensor.vivo_easy_media_de_internet_por_mes` | média dos meses fechados (até cinco), com cada mês no atributo `por_mes` |
+| `sensor.vivo_easy_media_de_internet_por_dia` | média dos últimos 30 dias do extrato |
+| `sensor.vivo_easy_previsao_de_internet_na_renovacao` | GB que sobram no dia da renovação nesse ritmo; negativo é o que vai faltar |
+| `binary_sensor.vivo_easy_internet_vai_faltar` | ligado quando a previsão é negativa; o dia em que acaba fica no atributo `acaba_em` |
 | `sensor.vivo_easy_voz_e_sms` e apps | "Incluso": o app não informa minutos nem SMS restantes |
 | `sensor.vivo_easy_plano`, `_preco_do_plano` | plano atual, com bônus, apps inclusos e pagamento |
 | `sensor.vivo_easy_renovacao_dos_beneficios`, `_dias_para_a_renovacao` | quando a franquia volta |
 | `sensor.vivo_easy_assinatura_valida_ate` | fim da assinatura |
-| `sensor.vivo_easy_gasto_no_mes` | total do mês, com a lista de compras |
+| `sensor.vivo_easy_gasto_no_mes` | total do mês sem o que o bônus pagou, com a lista de compras |
 | `sensor.vivo_easy_carteira`, `_credito_pre_pago`, `_cupons` | bônus, crédito e cupons |
 | `sensor.vivo_easy_pacote_extra_mais_barato` | menor preço, com todos os pacotes nos atributos |
 | `sensor.vivo_easy_avisos`, `_notificacoes` | avisos da tela inicial e notificações do app |
@@ -82,7 +89,49 @@ Os dados são atualizados a cada 30 minutos.
 | `binary_sensor.vivo_easy_aguardando_renovacao`, `_cancelamento_agendado` | situação da assinatura |
 | `calendar.vivo_easy_vencimentos` | renovação, fim da assinatura, bônus e cupons |
 
+## Histórico de uso
+
+A Vivo informa seis meses, contando o atual. A integração importa tudo na primeira leitura e
+continua guardando os dias seguintes, então o histórico passa dos seis meses com o tempo. São
+duas estatísticas, com os quatro últimos dígitos da linha no lugar de `9999`:
+
+| Estatística | O que guarda |
+|---|---|
+| `vivo_easy:internet_9999` | GB por dia |
+| `vivo_easy:gasto_9999` | reais por dia de compra, sem bônus nem compra reembolsada |
+
+O **painel de Energia não aceita GB**: ele só trabalha com energia, gás e água. Use um card de
+**gráfico de estatísticas** em qualquer painel:
+
+```yaml
+type: statistics-graph
+title: Internet por mês
+chart_type: bar
+period: month
+days_to_show: 180
+stat_types: [change]
+entities:
+  - vivo_easy:internet_9999
+```
+
 ## Exemplos de automação
+
+**Avisar quando a internet não for durar até a renovação**
+
+```yaml
+alias: Vivo Easy - internet vai faltar
+triggers:
+  - trigger: state
+    entity_id: binary_sensor.vivo_easy_internet_vai_faltar
+    from: "off"
+    to: "on"
+actions:
+  - action: notify.notify
+    data:
+      message: >-
+        Nesse ritmo a internet acaba em
+        {{ state_attr('binary_sensor.vivo_easy_internet_vai_faltar', 'acaba_em') }}.
+```
 
 **Avisar quando a internet estiver acabando**
 

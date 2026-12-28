@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryError
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    ConfigEntryError,
+    HomeAssistantError,
+)
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
+from sqlalchemy.exc import SQLAlchemyError
 
 from .api import (
     CODE_MOVED,
@@ -20,7 +25,8 @@ from .api import (
     VivoEasyApiCommunicationError,
     VivoEasyApiError,
 )
-from .const import CATALOG_INTERVAL, DOMAIN, LOGGER, SCAN_INTERVAL
+from .const import CATALOG_INTERVAL, DOMAIN, LOGGER, MESES_ANTERIORES, SCAN_INTERVAL
+from .estatisticas import async_importar
 
 type VivoEasyConfigEntry = ConfigEntry[VivoEasyCoordinator]
 
@@ -49,6 +55,8 @@ class VivoEasyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.client = client
         self._catalog: Any = None
         self._catalog_at: datetime | None = None
+        self._historico: dict[str, dict[str, Any]] = {}
+        self._historico_at: datetime | None = None
         self._refused: str | None = None
         self._timeouts = 0
 
@@ -107,11 +115,7 @@ class VivoEasyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         caminhos = {
             "assinatura": f"primes/current/status/{'v3' + empresa if lite else 'v2'}",
             "linha": f"clients/{self.client.msisdn}/status/v2",
-            # O app manda o mês sem zero à esquerda aqui.
-            "extrato": f"extracts/internet/period/{hoje.year}-{hoje.month}",
-            "compras": (
-                f"purchase-history/{hoje.year}/{hoje.month}/{'v3' if lite else 'v2'}"
-            ),
+            **self._caminhos_do_mes(hoje.year, hoje.month, lite=lite),
             "notificacoes": f"notifications/q?startingAt={hoje.isoformat()}",
             "indicacao": "mgm/client/v2",
         }
@@ -139,7 +143,56 @@ class VivoEasyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if novo is not None:
                 self._catalog, self._catalog_at = novo, agora
         data["catalogo"] = self._catalog
+        await self._read_historico(hoje, lite=lite)
+        data["historico"] = self._historico
+        try:
+            await async_importar(self.hass, self.client.msisdn[-4:], data)
+        except (HomeAssistantError, SQLAlchemyError) as err:
+            # O histórico é um extra: banco fora do ar não derruba os sensores.
+            LOGGER.warning("Não deu para guardar o histórico: %s", err)
         return data
+
+    @staticmethod
+    def _caminhos_do_mes(ano: int, mes: int, *, lite: bool) -> dict[str, str]:
+        return {
+            # O app manda o mês sem zero à esquerda aqui.
+            "extrato": f"extracts/internet/period/{ano}-{mes}",
+            "compras": f"purchase-history/{ano}/{mes}/{'v3' if lite else 'v2'}",
+        }
+
+    async def _read_historico(self, hoje: date, *, lite: bool) -> None:
+        """Relê os meses fechados a cada 12 h e na virada do mês.
+
+        O que falhar fica com a leitura anterior e não derruba o ciclo.
+        """
+        meses = {}
+        for atras in range(MESES_ANTERIORES, 0, -1):
+            ano, mes = divmod(hoje.year * 12 + hoje.month - 1 - atras, 12)
+            meses[f"{ano}-{mes + 1:02}"] = self._caminhos_do_mes(
+                ano, mes + 1, lite=lite
+            )
+        agora = dt_util.utcnow()
+        vencido = (
+            list(self._historico) != list(meses)
+            or self._historico_at is None
+            or agora - self._historico_at > CATALOG_INTERVAL
+        )
+        if vencido:
+            self._historico_at = agora
+        self._historico = {
+            mes: self._historico.get(mes) or dict.fromkeys(caminhos)
+            for mes, caminhos in meses.items()
+        }
+        ultimo = self._historico[max(meses)]
+        try:
+            for mes, caminhos in meses.items():
+                lidos = self._historico[mes]
+                for nome, caminho in caminhos.items():
+                    # O mês passado entra na média diária: se faltou, insiste.
+                    if vencido or (lidos is ultimo and lidos[nome] is None):
+                        lidos[nome] = await self._optional(nome, caminho) or lidos[nome]
+        except VivoEasyApiCommunicationError:
+            self._historico_at = None
 
     async def _required(self, caminho: str) -> dict[str, Any]:
         resposta = await self.client.async_get(caminho)

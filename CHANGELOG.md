@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0 - 2026-12-27
+
+- **Histórico de uso**: GB por dia e gasto dos últimos seis meses nas estatísticas de longo
+  prazo do Home Assistant (`vivo_easy:internet_<final>` e `vivo_easy:gasto_<final>`).
+- Novos sensores: média de internet por mês e por dia, e previsão de internet na renovação.
+  Mês que a Vivo não respondeu não entra na conta.
+- Novo binário: internet vai faltar, com o dia em que ela acaba.
+- Corrigido: "gasto no mês" somava o que o bônus da carteira pagou.
+
 ## 0.2.0 - 2026-12-27
 
 Refeita sobre o app 4.3.12, com suporte ao **Vivo Easy Lite**.

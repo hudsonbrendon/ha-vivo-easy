@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 from collections.abc import Generator
 import json
+import logging
 from pathlib import Path
 import re
 from typing import Any
@@ -28,6 +29,8 @@ from custom_components.vivo_easy.const import (
     CONF_PASSWORD_HASH,
     DOMAIN,
 )
+
+logging.getLogger("sqlalchemy.engine").setLevel(logging.WARNING)
 
 MSISDN = "31999999999"
 PASSWORD = "abc123"
@@ -55,6 +58,7 @@ class Gateway:
         self.chamadas: list[tuple[str, str, Any, dict[str, str]]] = []
         self.desafio: dict[str, str] = {}
         self.rede = True
+        self.lentos: set[str] = set()
         self.n = 0
         self.mocker = mocker
         for metodo in ("get", "post"):
@@ -75,7 +79,7 @@ class Gateway:
         caminho = str(url).removeprefix(f"{BASE_URL}/")
         headers = dict(self.mocker.mock_calls[-1][3] or {})
         self.chamadas.append((method, caminho, data, headers))
-        if not self.rede:
+        if not self.rede or caminho in self.lentos:
             raise TimeoutError
 
         def resposta(status: int, corpo: Any, **extra: str) -> Any:
@@ -111,8 +115,10 @@ class Gateway:
 
 
 @pytest.fixture(autouse=True)
-def auto_enable_custom_integrations(enable_custom_integrations: None) -> None:
-    """Liga as integrações customizadas."""
+def auto_enable_custom_integrations(
+    recorder_mock: Any, enable_custom_integrations: None
+) -> None:
+    """Liga o recorder (antes do hass) e as integrações customizadas."""
 
 
 @pytest.fixture

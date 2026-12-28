@@ -14,3 +14,4 @@ CONF_PASSWORD_HASH = "password_hash"
 
 SCAN_INTERVAL = timedelta(minutes=30)
 CATALOG_INTERVAL = timedelta(hours=12)
+MESES_ANTERIORES = 5  # o app mostra seis meses, contando o atual

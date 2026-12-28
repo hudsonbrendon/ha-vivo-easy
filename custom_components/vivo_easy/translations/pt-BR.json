@@ -53,6 +53,9 @@
   },
   "entity": {
     "binary_sensor": {
+      "internet_vai_faltar": {
+        "name": "Internet vai faltar"
+      },
       "linha_ativa": {
         "name": "Linha ativa"
       },
@@ -92,6 +95,15 @@
       },
       "internet_usada_no_mes": {
         "name": "Internet usada no mês"
+      },
+      "media_por_mes": {
+        "name": "Média de internet por mês"
+      },
+      "media_por_dia": {
+        "name": "Média de internet por dia"
+      },
+      "previsao_na_renovacao": {
+        "name": "Previsão de internet na renovação"
       },
       "plano": {
         "name": "Plano"

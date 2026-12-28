@@ -1,6 +1,9 @@
 {
   "entity": {
     "binary_sensor": {
+      "internet_vai_faltar": {
+        "default": "mdi:web-off"
+      },
       "linha_ativa": {
         "default": "mdi:sim"
       },
@@ -37,6 +40,15 @@
       },
       "internet_usada_no_mes": {
         "default": "mdi:calendar-month"
+      },
+      "media_por_mes": {
+        "default": "mdi:chart-bar"
+      },
+      "media_por_dia": {
+        "default": "mdi:chart-line"
+      },
+      "previsao_na_renovacao": {
+        "default": "mdi:crystal-ball"
       },
       "plano": {
         "default": "mdi:sim"

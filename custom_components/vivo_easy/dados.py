@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
+from itertools import dropwhile
 import re
 from typing import Any
 
@@ -105,6 +106,70 @@ def extrato_do_mes(data: dict[str, Any]) -> float | None:
     )
 
 
+def gasto(preco: dict[str, Any]) -> float | None:
+    """O que saiu do bolso: o total sem o que o bônus da carteira pagou."""
+    total = preco.get("total")
+    return None if total is None else round(total - (preco.get("bonus") or 0), 2)
+
+
+def _meses(data: dict[str, Any]) -> list[dict[str, Any]]:
+    """Os meses lidos, do mais antigo ao atual (`data` é o mês atual)."""
+    return [*data["historico"].values(), data]
+
+
+def uso_por_dia(data: dict[str, Any]) -> dict[str, float]:
+    """GB por dia em todos os meses lidos."""
+    return {d: gb for mes in _meses(data) for d, gb in extrato_por_dia(mes).items()}
+
+
+def gasto_por_dia(data: dict[str, Any]) -> dict[str, float]:
+    """Reais por dia de compra. Reembolsada conta zero, para corrigir o que já saiu."""
+    dias: dict[str, float] = {}
+    for mes in _meses(data):
+        for compra in (mes["compras"] or {}).get("purchases") or []:
+            if (dia := data_br(compra.get("date"))) is None:
+                continue
+            valor = 0 if compra.get("isRefunded") else gasto(compra.get("price") or {})
+            dias[dia.isoformat()] = round(
+                dias.get(dia.isoformat(), 0) + (valor or 0), 2
+            )
+    return dias
+
+
+def uso_por_mes(data: dict[str, Any]) -> dict[str, float]:
+    """GB de cada mês fechado (AAAA-MM), desde o primeiro em que a linha foi usada."""
+    meses = [(chave, extrato_do_mes(mes)) for chave, mes in data["historico"].items()]
+    lidos = [(chave, gb) for chave, gb in meses if gb is not None]
+    return dict(dropwhile(lambda mes: not mes[1], lidos))
+
+
+def media_por_mes(data: dict[str, Any]) -> float | None:
+    """Média de GB dos meses fechados."""
+    meses = uso_por_mes(data).values()
+    return round(sum(meses) / len(meses), 2) if meses else None
+
+
+def media_por_dia(data: dict[str, Any], hoje: date) -> float | None:
+    """Média de GB por dia nos últimos 30 dias do extrato.
+
+    A Vivo omite o dia sem uso (conta zero), mas o de ontem pode só não ter chegado.
+    Mês que não foi lido interrompe a janela: sem ele não dá para saber se foi zero.
+    """
+    if data["extrato"] is None:
+        return None
+    uso: dict[date, float] = {}
+    for mes in reversed(_meses(data)):
+        if mes["extrato"] is None:
+            break
+        uso |= {date.fromisoformat(d): gb for d, gb in extrato_por_dia(mes).items()}
+    if not uso:
+        return None
+    fim = max(*uso, hoje - timedelta(days=2))
+    inicio = max(min(uso), fim - timedelta(days=29))
+    soma = sum(gb for dia, gb in uso.items() if dia >= inicio)
+    return round(soma / ((fim - inicio).days + 1), 3)
+
+
 def assinatura(data: dict[str, Any]) -> dict[str, Any]:
     """Assinatura atual."""
     return data["assinatura"] or {}
@@ -130,6 +195,31 @@ def internet_por_dia(data: dict[str, Any], hoje: date) -> float | None:
     """GB por dia que dá para gastar até a renovação."""
     resta, dias = internet_restante(data), dias_para_renovacao(data, hoje)
     return None if resta is None or dias is None else round(resta / max(dias, 1), 2)
+
+
+def previsao_na_renovacao(data: dict[str, Any], hoje: date) -> float | None:
+    """GB que sobram no dia da renovação nesse ritmo; negativo é o que vai faltar."""
+    resta, dias = internet_restante(data), dias_para_renovacao(data, hoje)
+    ritmo = media_por_dia(data, hoje)
+    if resta is None or dias is None or ritmo is None:
+        return None
+    return round(resta - ritmo * dias, 1) or 0.0  # sem "-0.0"
+
+
+def vai_faltar(data: dict[str, Any], hoje: date) -> bool | None:
+    """A internet não dura até a renovação, ou já acabou."""
+    previsao = previsao_na_renovacao(data, hoje)
+    return None if previsao is None else previsao < 0 or not internet_restante(data)
+
+
+def acaba_em(data: dict[str, Any], hoje: date) -> date | None:
+    """Dia em que a internet acaba, se for antes da renovação."""
+    if not vai_faltar(data, hoje):
+        return None
+    ritmo = media_por_dia(data, hoje)
+    return hoje + timedelta(
+        days=int((internet_restante(data) or 0) / ritmo) if ritmo else 0
+    )
 
 
 def creditos(data: dict[str, Any]) -> list[dict[str, Any]]:

@@ -53,6 +53,9 @@
   },
   "entity": {
     "binary_sensor": {
+      "internet_vai_faltar": {
+        "name": "Data will run out"
+      },
       "linha_ativa": {
         "name": "Line active"
       },
@@ -92,6 +95,15 @@
       },
       "internet_usada_no_mes": {
         "name": "Data used this month"
+      },
+      "media_por_mes": {
+        "name": "Average data per month"
+      },
+      "media_por_dia": {
+        "name": "Average data per day"
+      },
+      "previsao_na_renovacao": {
+        "name": "Data forecast at renewal"
       },
       "plano": {
         "name": "Plan"
