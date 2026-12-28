@@ -1,85 +1,163 @@
-"""Coordinator de atualização do Vivo Easy."""
+"""Coordinator do Vivo Easy: um ciclo de leituras, uma por vez."""
 
 from __future__ import annotations
 
-import asyncio
-from datetime import timedelta
-from typing import TYPE_CHECKING, Any
+from datetime import datetime
+from typing import Any
 
-from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryError
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
 from .api import (
+    CODE_MOVED,
     VivoEasyApiAuthenticationError,
+    VivoEasyApiBlockedError,
+    VivoEasyApiClient,
+    VivoEasyApiCommunicationError,
     VivoEasyApiError,
 )
-from .const import DEFAULT_SCAN_INTERVAL_MINUTES, DOMAIN, LOGGER
+from .const import CATALOG_INTERVAL, DOMAIN, LOGGER, SCAN_INTERVAL
 
-if TYPE_CHECKING:
-    from homeassistant.core import HomeAssistant
-
-    from .api import VivoEasyApiClient
-    from .data import VivoEasyConfigEntry
+type VivoEasyConfigEntry = ConfigEntry[VivoEasyCoordinator]
 
 
-class VivoEasyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
-    """Puxa dashboard + prime + status da linha a cada ciclo."""
+def moved_issue_id(entry: VivoEasyConfigEntry) -> str:
+    """Id do aviso "a Vivo quer levar sua linha para o app Vivo"."""
+    return f"app_vivo_{entry.entry_id}"
+
+
+class VivoEasyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
+    """`data` guarda as respostas cruas; leitura complementar que falhou fica None."""
 
     config_entry: VivoEasyConfigEntry
 
-    def __init__(self, hass: HomeAssistant, client: VivoEasyApiClient) -> None:
+    def __init__(
+        self, hass: HomeAssistant, entry: VivoEasyConfigEntry, client: VivoEasyApiClient
+    ) -> None:
         """Inicializa o coordinator."""
         super().__init__(
             hass,
             LOGGER,
+            config_entry=entry,
             name=DOMAIN,
-            update_interval=timedelta(minutes=DEFAULT_SCAN_INTERVAL_MINUTES),
+            update_interval=SCAN_INTERVAL,
         )
         self.client = client
+        self._catalog: Any = None
+        self._catalog_at: datetime | None = None
+        self._refused: str | None = None
+        self._timeouts = 0
 
     async def _async_update_data(self) -> dict[str, Any]:
-        """Busca os dados. Falhas de auth tentam um relogin antes de desistir."""
+        """Lê a conta; com a sessão expirada, entra de novo uma única vez."""
+        if self._refused:
+            # Só a reautenticação (que recria o coordinator) tenta outra senha.
+            raise ConfigEntryAuthFailed(self._refused)
+        self._timeouts = 0
         try:
-            return await self._fetch_all()
-        except VivoEasyApiAuthenticationError:
-            # Token rotativo pode ter expirado: refaz o login uma vez.
+            if not self.client.logged_in:
+                return await self._login_and_read()
             try:
-                await self.client.async_login()
-                return await self._fetch_all()
-            except VivoEasyApiAuthenticationError as err:
-                raise ConfigEntryAuthFailed(str(err)) from err
-            except VivoEasyApiError as err:
-                raise UpdateFailed(str(err)) from err
+                return await self._read()
+            except VivoEasyApiAuthenticationError:
+                return await self._login_and_read()
+        except VivoEasyApiAuthenticationError as err:
+            self._refused = str(err)
+            raise ConfigEntryAuthFailed(str(err)) from err
+        except VivoEasyApiBlockedError as err:
+            if err.code == CODE_MOVED:
+                self._warn_moved()
+            raise ConfigEntryError(str(err)) from err
         except VivoEasyApiError as err:
             raise UpdateFailed(str(err)) from err
 
-    async def _fetch_all(self) -> dict[str, Any]:
-        # O dashboard é obrigatório; o resto é complementar e tolera falha.
-        dashboard = await self.client.async_get_dashboard()
-        now = dt_util.now()
-        complementary = {
-            "prime": self.client.async_get_prime_status(),
-            "line": self.client.async_get_line_status(),
-            "client": self.client.async_get_client(),
-            "renewals": self.client.async_get_renewals(),
-            "overbalance": self.client.async_get_overbalance(),
-            "mgm": self.client.async_get_mgm(),
-            "internet_catalog": self.client.async_get_internet_catalog(),
-            "daily_catalog": self.client.async_get_daily_catalog(),
-            "notifications": self.client.async_get_notifications(),
-            "purchase_history": self.client.async_get_purchase_history(
-                now.year, now.month
-            ),
-        }
-        data: dict[str, Any] = {"dashboard": dashboard}
-        results = await asyncio.gather(
-            *complementary.values(), return_exceptions=True
+    async def _login_and_read(self) -> dict[str, Any]:
+        await self.client.async_login(auto=True)
+        if self.client.must_migrate:
+            self._warn_moved()
+        else:
+            ir.async_delete_issue(self.hass, DOMAIN, moved_issue_id(self.config_entry))
+        return await self._read()
+
+    def _warn_moved(self) -> None:
+        """A Vivo está levando esta conta para o app Vivo (o login daqui vai parar)."""
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            moved_issue_id(self.config_entry),
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="app_vivo",
         )
-        for key, result in zip(complementary, results, strict=True):
-            if isinstance(result, Exception):
-                LOGGER.debug("%s indisponível: %s", key, result)
-                data[key] = None
-            else:
-                data[key] = result
+
+    async def _read(self) -> dict[str, Any]:
+        # Mesma ordem do app: o perfil diz se a linha é Lite ("npv") ou empresa.
+        perfil = await self._required("clients")
+        lite = bool((perfil.get("plan") or {}).get("npv"))
+        data: dict[str, Any] = {
+            "perfil": perfil,
+            "painel": await self._required(f"clients/dashboard{'/v2' if lite else ''}"),
+        }
+        hoje = dt_util.now().date()
+        empresa = "/b2b" if perfil.get("legalEntity") else ""
+        caminhos = {
+            "assinatura": f"primes/current/status/{'v3' + empresa if lite else 'v2'}",
+            "linha": f"clients/{self.client.msisdn}/status/v2",
+            # O app manda o mês sem zero à esquerda aqui.
+            "extrato": f"extracts/internet/period/{hoje.year}-{hoje.month}",
+            "compras": (
+                f"purchase-history/{hoje.year}/{hoje.month}/{'v3' if lite else 'v2'}"
+            ),
+            "notificacoes": f"notifications/q?startingAt={hoje.isoformat()}",
+            "indicacao": "mgm/client/v2",
+        }
+        if perfil.get("isSdk"):
+            caminhos["pagamento"] = "sdk/payment-method"
+        if not lite:
+            # O app não oferece estes dois na linha Lite.
+            caminhos["limite"] = "purchase-limit"
+            caminhos["renovacoes"] = "renewals"
+        for chave, caminho in caminhos.items():
+            data[chave] = await self._optional(chave, caminho)
+        if data["assinatura"] and not lite:
+            # Na v2 estas marcas ficam dentro do plano.
+            plano = data["assinatura"].get("plan") or {}
+            data["assinatura"] |= {
+                "hasRenewalError": plano.get("hasRenewalError"),
+                "hasScheduledCancellation": plano.get("isScheduledCancellation"),
+            }
+
+        agora = dt_util.utcnow()
+        if self._catalog_at is None or agora - self._catalog_at > CATALOG_INTERVAL:
+            novo = await self._optional(
+                "catalogo", f"catalogs/clients/addons/internet/v2{empresa}"
+            )
+            if novo is not None:
+                self._catalog, self._catalog_at = novo, agora
+        data["catalogo"] = self._catalog
         return data
+
+    async def _required(self, caminho: str) -> dict[str, Any]:
+        resposta = await self.client.async_get(caminho)
+        if not isinstance(resposta, dict):
+            msg = "o Vivo Easy respondeu vazio"
+            raise VivoEasyApiError(msg)
+        return resposta
+
+    async def _optional(self, chave: str, caminho: str) -> dict[str, Any] | None:
+        # ponytail: 401 aqui não refaz o login (só `clients` faz, no próximo ciclo);
+        # uma rota proibida para a linha faria um login a cada 30 min.
+        try:
+            resposta = await self.client.async_get(caminho)
+        except VivoEasyApiError as err:
+            LOGGER.debug("Leitura '%s' indisponível: %s", chave, err)
+            if isinstance(err, VivoEasyApiCommunicationError):
+                self._timeouts += 1
+                if self._timeouts > 1:  # caiu a rede: não espera as outras
+                    raise
+            return None
+        return resposta if isinstance(resposta, dict) else None

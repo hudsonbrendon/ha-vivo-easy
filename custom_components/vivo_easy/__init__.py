@@ -2,48 +2,40 @@
 
 from __future__ import annotations
 
-from homeassistant.const import CONF_PASSWORD, Platform
+from aiohttp import DummyCookieJar
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.loader import async_get_loaded_integration
+from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.aiohttp_client import async_create_clientsession
 
 from .api import VivoEasyApiClient
-from .const import CONF_MSISDN
-from .coordinator import VivoEasyDataUpdateCoordinator
-from .data import VivoEasyConfigEntry, VivoEasyData
-from .services import async_register_services
+from .const import CONF_DEVICE_ID, CONF_MSISDN, CONF_PASSWORD_HASH, DOMAIN
+from .coordinator import VivoEasyConfigEntry, VivoEasyCoordinator, moved_issue_id
 
-PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.BINARY_SENSOR]
+PLATFORMS = [Platform.BINARY_SENSOR, Platform.CALENDAR, Platform.SENSOR]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: VivoEasyConfigEntry) -> bool:
-    """Configura a integração a partir de um config entry."""
+    """Configura uma linha."""
     client = VivoEasyApiClient(
-        msisdn=entry.data[CONF_MSISDN],
-        password=entry.data[CONF_PASSWORD],
-        session=async_get_clientsession(hass),
+        entry.data[CONF_MSISDN],
+        entry.data[CONF_PASSWORD_HASH],
+        # O app não usa cookies.
+        async_create_clientsession(hass, cookie_jar=DummyCookieJar()),
+        entry.data[CONF_DEVICE_ID],
     )
-    await client.async_login()
-
-    coordinator = VivoEasyDataUpdateCoordinator(hass, client)
-    entry.runtime_data = VivoEasyData(
-        client=client,
-        coordinator=coordinator,
-        integration=async_get_loaded_integration(hass, entry.domain),
-    )
+    coordinator = VivoEasyCoordinator(hass, entry, client)
     await coordinator.async_config_entry_first_refresh()
-
+    entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    entry.async_on_unload(entry.add_update_listener(_async_reload_entry))
-    async_register_services(hass)
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: VivoEasyConfigEntry) -> bool:
-    """Descarrega o config entry."""
+    """Descarrega a linha."""
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
 
 
-async def _async_reload_entry(hass: HomeAssistant, entry: VivoEasyConfigEntry) -> None:
-    """Recarrega o config entry."""
-    await hass.config_entries.async_reload(entry.entry_id)
+async def async_remove_entry(hass: HomeAssistant, entry: VivoEasyConfigEntry) -> None:
+    """Apaga o aviso de Reparos da linha removida."""
+    ir.async_delete_issue(hass, DOMAIN, moved_issue_id(entry))

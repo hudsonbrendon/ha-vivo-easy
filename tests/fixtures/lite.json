@@ -1,0 +1,219 @@
+{
+  "clients": {
+    "id": "111222333",
+    "externalId": "444555666",
+    "nickname": "FULANO DE TAL",
+    "email": "fulano@example.com",
+    "cpf": "12345678909",
+    "msisdn": "31999999999",
+    "status": "ACTIVE",
+    "adherenceDate": "2026-12-27T12:00:00",
+    "overbalance": 5.0,
+    "isRenewalError": false,
+    "isAwaitingRenewal": false,
+    "isSdk": true,
+    "legalEntity": null,
+    "plan": {
+      "name": "Vivo Easy Lite",
+      "npv": true,
+      "isMonthly": false
+    },
+    "mustMigrateSoon": false
+  },
+  "clients/dashboard/v2": {
+    "consumption": {
+      "LIMITED_INTERNET": {
+        "title": "Gigas",
+        "index": 0,
+        "autoRenew": false,
+        "unlimited": false,
+        "remainingVolume": 30.0,
+        "unit": "GB",
+        "hasDetails": true,
+        "balances": [
+          {
+            "value": "30.00",
+            "type": "GB",
+            "expirationDate": "27/01/2027",
+            "expirationDescription": "Válidos até 27/01/2027"
+          }
+        ]
+      },
+      "NATIONAL_VOICE": {
+        "title": "Voz e SMS",
+        "unlimited": false
+      },
+      "WHATSAPP": {
+        "title": "WhatsApp",
+        "unit": "APP",
+        "unlimited": true
+      }
+    },
+    "wallet": {
+      "credits": [
+        {
+          "id": "00000000000001",
+          "name": "Cashback",
+          "value": 7.5,
+          "expirationDate": "2027-01-15T00:00:00"
+        },
+        {
+          "id": "000000000000010",
+          "name": "Pré-pago",
+          "value": 5.0,
+          "expirationDate": null
+        }
+      ]
+    },
+    "coupons": [
+      {
+        "id": 1,
+        "name": "10% off",
+        "code": "SEGREDO10",
+        "value": 10.0,
+        "daysToExpire": 5,
+        "expiredOn": "2027-01-20T00:00:00",
+        "expired": false
+      },
+      {
+        "id": 2,
+        "name": "Velho",
+        "value": 1.0,
+        "expired": true
+      }
+    ],
+    "unseenCoupons": true,
+    "alertCards": [
+      {
+        "id": "a",
+        "title": "Oi, Fulano",
+        "description": "Linha (31) 99999-9999"
+      }
+    ],
+    "generalAlertCards": null
+  },
+  "primes/current/status/v3": {
+    "plan": {
+      "title": "Lite 45 GB",
+      "name": "NPV_45",
+      "price": 50.0,
+      "totalPrice": 600.0,
+      "numberInstallments": 12,
+      "paymentMethod": "CREDIT_CARD",
+      "linkedNumber": "31999999999",
+      "bonus": {
+        "description": "5 GB de bônus",
+        "deadline": "27/03/2027"
+      },
+      "includedApps": [
+        "SKEELO"
+      ],
+      "includedOffers": [
+        {
+          "offer": "NATIONAL_VOICE",
+          "description": "300 min"
+        }
+      ],
+      "internetAmount": 45.0
+    },
+    "hasRenewalError": false,
+    "hasScheduledCancellation": false,
+    "nextChargeDate": "27/01/27 20:00",
+    "subscriptionExpirationDate": "26/12/27"
+  },
+  "clients/31999999999/status/v2": {
+    "status": "ACTIVE",
+    "foreign": false,
+    "fwa": false
+  },
+  "extracts/internet/period/2026-12": {
+    "totalData": "3 GB",
+    "totalDataBytes": 3221225472,
+    "consumptionDays": {
+      "25-12-2026": {
+        "totalDayData": "1 GB",
+        "totalDayDataBytes": 1073741824
+      },
+      "26-12-2026": {
+        "totalDayData": "2 GB",
+        "totalDayDataBytes": 2147483648
+      }
+    }
+  },
+  "purchase-history/2026/12/v3": {
+    "pendingPurchases": [],
+    "purchases": [
+      {
+        "id": "p1",
+        "description": "Vivo Easy Lite 45 GB",
+        "date": "2026-12-27T12:00:00.000",
+        "price": {
+          "card": 50.0,
+          "total": 50.0
+        },
+        "status": "PROCESSED",
+        "isRefunded": false,
+        "creditCards": [
+          {
+            "brand": "VISA",
+            "lastDigits": "4321"
+          }
+        ]
+      }
+    ],
+    "totalPrice": {
+      "card": 50.0,
+      "pix": 0.0,
+      "bonus": 0.0,
+      "total": 50.0
+    }
+  },
+  "notifications/q?startingAt=2026-12-27": {
+    "notifications": [
+      {
+        "title": "Bem-vindo",
+        "body": "Fulano, sua linha está ativa",
+        "date": "2026-12-27T15:00",
+        "type": "CLIENT"
+      },
+      {
+        "title": "Senha alterada!",
+        "body": "Senha alterada com sucesso. Protocolo: 20261234567890",
+        "date": "2026-12-27T14:00:00.071",
+        "type": "CLIENT",
+        "parameters": {
+          "protocol": "20261234567890"
+        }
+      }
+    ]
+  },
+  "mgm/client/v2": {
+    "code": "FULANO123",
+    "currentUse": 0,
+    "maxUse": 10
+  },
+  "sdk/payment-method": {
+    "planName": "Lite",
+    "planValue": 50.0,
+    "renewDateMessage": "Renova em 27/01"
+  },
+  "catalogs/clients/addons/internet/v2": {
+    "addons": [
+      {
+        "id": "o2",
+        "price": 25.0,
+        "volume": 5.0
+      },
+      {
+        "id": "o1",
+        "price": 10.0,
+        "volume": 1.0
+      },
+      {
+        "id": "",
+        "price": 0.0,
+        "volume": 0.0
+      }
+    ]
+  }
+}

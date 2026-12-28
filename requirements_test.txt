@@ -1,2 +1,4 @@
-# Tests are pure-Python (no Home Assistant needed).
-pytest
+pytest-homeassistant-custom-component==0.13.375
+# The test plugin patches habluetooth; keep the version Home Assistant 2026.10 pins.
+habluetooth==7.1.2
+ruff
